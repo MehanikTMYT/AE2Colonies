@@ -149,11 +149,15 @@ public class WarehouseMEBridge {
     public static void clearCaches() {
         shuttingDown = true;
         WAREHOUSE_TERMINALS.clear();
+        ColonyNotificationHelper.clearCaches();
+        CourierTerminalGatherHelper.clearAllWaitTicks();
         AE2Colonies.LOGGER.info("Cleared WarehouseMEBridge terminal caches");
     }
 
     public static void resetForNewServer() {
         WAREHOUSE_TERMINALS.clear();
+        ColonyNotificationHelper.clearCaches();
+        CourierTerminalGatherHelper.clearAllWaitTicks();
         shuttingDown = false;
         AE2Colonies.LOGGER.info("WarehouseMEBridge reset for new server");
     }

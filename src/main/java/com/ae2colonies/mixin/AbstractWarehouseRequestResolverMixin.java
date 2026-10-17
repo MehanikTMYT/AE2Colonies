@@ -18,13 +18,26 @@ public abstract class AbstractWarehouseRequestResolverMixin {
 
     @Inject(
             method = "canResolveRequest",
-            at = @At("HEAD")
+            at = @At("HEAD"),
+            cancellable = true
     )
     private void onCanResolveRequestHead(
             IRequestManager manager,
             IRequest<? extends IDeliverable> requestToCheck,
             CallbackInfoReturnable<Boolean> cir
     ) {
+        if (requestToCheck != null && requestToCheck.getRequester() != null
+                && requestToCheck.getRequester().getLocation() != null
+                && manager != null && manager.getColony() != null
+                && manager.getColony().getServerBuildingManager() != null) {
+            com.minecolonies.api.colony.buildings.IBuilding requesterBuilding =
+                    manager.getColony().getServerBuildingManager().getBuilding(
+                            requestToCheck.getRequester().getLocation().getInDimensionLocation());
+            if (requesterBuilding instanceof com.minecolonies.api.colony.buildings.workerbuildings.IWareHouse) {
+                cir.setReturnValue(false);
+                return;
+            }
+        }
         WarehouseRequestContext.setCurrentRequest(requestToCheck);
     }
 

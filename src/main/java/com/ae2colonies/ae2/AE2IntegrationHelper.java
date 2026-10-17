@@ -151,11 +151,21 @@ public class AE2IntegrationHelper {
 
     @NotNull
     public static ItemStack extractItem(@Nullable IGrid grid, @NotNull ItemStack request, @NotNull IActionSource source) {
-        return extractItem(grid, request, source, Actionable.MODULATE);
+        return extractItem(grid, request, source, Actionable.MODULATE, true);
+    }
+
+    @NotNull
+    public static ItemStack extractItem(@Nullable IGrid grid, @NotNull ItemStack request, @NotNull IActionSource source, boolean matchNBT) {
+        return extractItem(grid, request, source, Actionable.MODULATE, matchNBT);
     }
 
     @NotNull
     public static ItemStack extractItem(@Nullable IGrid grid, @NotNull ItemStack request, @NotNull IActionSource source, Actionable mode) {
+        return extractItem(grid, request, source, mode, true);
+    }
+
+    @NotNull
+    public static ItemStack extractItem(@Nullable IGrid grid, @NotNull ItemStack request, @NotNull IActionSource source, Actionable mode, boolean matchNBT) {
         if (request.isEmpty()) {
             return ItemStack.EMPTY;
         }
@@ -171,13 +181,26 @@ public class AE2IntegrationHelper {
         }
 
         long extracted = storage.extract(key, request.getCount(), mode, source);
-        if (extracted <= 0) {
-            return ItemStack.EMPTY;
+        if (extracted > 0) {
+            ItemStack result = request.copy();
+            result.setCount((int) extracted);
+            return result;
         }
 
-        ItemStack result = request.copy();
-        result.setCount((int) extracted);
-        return result;
+        if (!matchNBT) {
+            KeyCounter counter = new KeyCounter();
+            storage.getAvailableStacks(counter);
+            for (Map.Entry<AEKey, Long> entry : counter) {
+                if (entry.getKey() instanceof AEItemKey itemKey && entry.getValue() > 0 && itemKey.getItem() == request.getItem()) {
+                    long altExtracted = storage.extract(itemKey, request.getCount(), mode, source);
+                    if (altExtracted > 0) {
+                        return itemKey.toStack((int) altExtracted);
+                    }
+                }
+            }
+        }
+
+        return ItemStack.EMPTY;
     }
 
     @NotNull
@@ -313,6 +336,8 @@ public class AE2IntegrationHelper {
 
         Set<AEKey> visited = new HashSet<>();
         Map<AEKey, Long> simulatedUsage = new HashMap<>();
+        List<ItemStack> bestMissing = null;
+        int bestTotalMissingCount = Integer.MAX_VALUE;
 
         for (var pattern : patterns) {
             List<ItemStack> missing = new ArrayList<>();
@@ -321,12 +346,20 @@ public class AE2IntegrationHelper {
             simulatedUsage.clear();
 
             collectMissingIngredients(grid, storage, craftingService, pattern, amountNeeded, 0, visited, simulatedUsage, missing);
-            if (!missing.isEmpty()) {
-                return missing;
+            if (missing.isEmpty()) {
+                return Collections.emptyList();
+            }
+            int totalMissingCount = 0;
+            for (ItemStack s : missing) {
+                totalMissingCount += s.getCount();
+            }
+            if (bestMissing == null || totalMissingCount < bestTotalMissingCount) {
+                bestMissing = missing;
+                bestTotalMissingCount = totalMissingCount;
             }
         }
 
-        return Collections.emptyList();
+        return bestMissing != null ? bestMissing : Collections.emptyList();
     }
 
     private static void collectMissingIngredients(
@@ -372,12 +405,14 @@ public class AE2IntegrationHelper {
             for (GenericStack possible : possibles) {
                 if (possible == null || possible.what() == null) continue;
                 if (possible.what() instanceof AEItemKey itemKey) {
-                    bestPossibleKey = itemKey;
                     long alreadyUsed = simulatedUsage.getOrDefault(itemKey, 0L);
                     long totalInStorage = storage.extract(itemKey, Long.MAX_VALUE, Actionable.SIMULATE, IActionSource.empty());
                     long available = Math.max(0, totalInStorage - alreadyUsed);
 
-                    if (available > maxAvailable) {
+                    if (bestPossibleKey == null
+                            || available > maxAvailable
+                            || (available == maxAvailable && !craftingService.isCraftable(bestPossibleKey) && craftingService.isCraftable(itemKey))) {
+                        bestPossibleKey = itemKey;
                         maxAvailable = available;
                     }
                     if (available >= totalNeeded) {
@@ -413,6 +448,9 @@ public class AE2IntegrationHelper {
                         }
                     }
                     if (!subCrafted && !subPatterns.isEmpty()) {
+                        if (maxAvailable > 0) {
+                            simulatedUsage.put(bestPossibleKey, simulatedUsage.getOrDefault(bestPossibleKey, 0L) + maxAvailable);
+                        }
                         collectMissingIngredients(grid, storage, craftingService, subPatterns.iterator().next(), remainingShortfall, depth + 1, visited, simulatedUsage, missingAccumulator);
                         subCrafted = true;
                     }
@@ -421,6 +459,9 @@ public class AE2IntegrationHelper {
             }
 
             if (!subCrafted && bestPossibleKey != null) {
+                if (maxAvailable > 0) {
+                    simulatedUsage.put(bestPossibleKey, simulatedUsage.getOrDefault(bestPossibleKey, 0L) + maxAvailable);
+                }
                 int maxStack = bestPossibleKey.getItem().getDefaultMaxStackSize();
                 long toAdd = remainingShortfall;
                 while (toAdd > 0) {

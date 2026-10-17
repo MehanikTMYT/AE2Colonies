@@ -43,6 +43,11 @@ public class ColonyNotificationHelper {
     // Cached set of items that have standard crafting recipes in Minecraft
     private static volatile Set<Item> CRAFTABLE_ITEMS = null;
 
+    public static void clearCaches() {
+        NOTIFICATION_COOLDOWNS.clear();
+        CRAFTABLE_ITEMS = null;
+    }
+
     public static boolean isNotificationEnabled() {
         try {
             if (AE2ColoniesConfig.SPEC.isLoaded()) {
@@ -149,18 +154,29 @@ public class ColonyNotificationHelper {
             DomumOrnamentumHelper.DOMaterialCost cost = DomumOrnamentumHelper.getMaterialCost(level, stack);
             if (cost != null) {
                 int batches = (int) Math.ceil((double) needed / cost.getYield());
-                List<String> missingList = new ArrayList<>();
+                Map<String, Integer> missingCounts = new LinkedHashMap<>();
                 for (ItemStack ingredient : cost.getIngredients()) {
                     int req = batches * ingredient.getCount();
                     int avail = AE2IntegrationHelper.getAvailableCount(grid, ingredient, false);
                     if (avail < req) {
                         int shortfall = req - avail;
                         if (!AE2IntegrationHelper.isCraftable(grid, ingredient)) {
-                            missingList.add(shortfall + "x " + ingredient.getHoverName().getString());
+                            missingCounts.merge(ingredient.getHoverName().getString(), shortfall, Integer::sum);
+                        } else {
+                            List<ItemStack> subMissing = AE2IntegrationHelper.findMissingIngredients(grid, ingredient, shortfall);
+                            if (!subMissing.isEmpty()) {
+                                for (ItemStack mis : subMissing) {
+                                    missingCounts.merge(mis.getHoverName().getString(), mis.getCount(), Integer::sum);
+                                }
+                            } else {
+                                missingCounts.merge(ingredient.getHoverName().getString(), shortfall, Integer::sum);
+                            }
                         }
                     }
                 }
-                if (!missingList.isEmpty()) {
+                if (!missingCounts.isEmpty()) {
+                    List<String> missingList = new ArrayList<>();
+                    missingCounts.forEach((name, qty) -> missingList.add(qty + "x " + name));
                     sendColonyNotification(
                             terminal,
                             stack.getItem(),

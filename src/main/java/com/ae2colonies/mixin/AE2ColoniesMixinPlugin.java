@@ -10,10 +10,12 @@ import java.util.Set;
 public class AE2ColoniesMixinPlugin implements IMixinConfigPlugin {
 
     private boolean isPathfindingEditionPresent;
+    private boolean isAdvancedColoniesPresent;
 
     @Override
     public void onLoad(String mixinPackage) {
         isPathfindingEditionPresent = checkPathfindingEdition();
+        isAdvancedColoniesPresent = checkAdvancedColonies();
     }
 
     private static boolean checkPathfindingEdition() {
@@ -22,6 +24,19 @@ public class AE2ColoniesMixinPlugin implements IMixinConfigPlugin {
         } catch (Throwable t) {
             try {
                 Class.forName("com.arxyt.colonypathingedition.core.ai.worker.NewEntityAIWorkDeliveryman", false, AE2ColoniesMixinPlugin.class.getClassLoader());
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+    }
+
+    private static boolean checkAdvancedColonies() {
+        try {
+            return net.neoforged.fml.loading.LoadingModList.get().getModFileById("advancedcolonies") != null;
+        } catch (Throwable t) {
+            try {
+                Class.forName("com.advancedcolonies.workers.deliveryman.DeliverymanLogisticsOptimizer", false, AE2ColoniesMixinPlugin.class.getClassLoader());
                 return true;
             } catch (Throwable ignored) {
                 return false;
@@ -38,6 +53,9 @@ public class AE2ColoniesMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (mixinClassName.endsWith("NewEntityAIWorkDeliverymanMixin")) {
             return isPathfindingEditionPresent;
+        }
+        if (mixinClassName.endsWith("AdvancedColoniesDeliverymanMixin")) {
+            return isAdvancedColoniesPresent;
         }
         return true;
     }

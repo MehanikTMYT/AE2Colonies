@@ -147,49 +147,54 @@ public class CourierTerminalGatherHelper {
             return null; // Skip this terminal, try next
         }
 
-        // 1. Direct AE2 Storage Extraction
-        ItemStack extracted = AE2IntegrationHelper.extractItem(
-                terminal.getGrid(),
-                is,
-                terminal.getActionSource()
-        );
+        // 1. Check current available count in AE2 storage
+        int available = AE2IntegrationHelper.getAvailableCount(terminal.getGrid(), is, true);
 
-        if (!extracted.isEmpty()) {
-            ItemStack remainder = ItemHandlerHelper.insertItem(worker.getInventoryCitizen(), extracted, false);
-            if (!remainder.isEmpty()) {
-                AE2IntegrationHelper.insertItem(terminal.getGrid(), remainder, terminal.getActionSource());
-            }
-            if (remainder.getCount() < extracted.getCount()) {
-                worker.swing(InteractionHand.MAIN_HAND);
-                clearWaitTicks(worker.getId());
-                AE2Colonies.LOGGER.debug("Courier {} extracted {} from AE2 terminal at {}",
-                        worker.getName().getString(), extracted, terminal.getBlockPos());
-                return Boolean.TRUE;
+        // 2. On-demand Domum Ornamentum Synthesis for any shortfall
+        if (available < is.getCount() && DomumOrnamentumHelper.isDOBlock(is)) {
+            int shortfall = is.getCount() - available;
+            if (terminal.canSynthesizeDOBlock(is, shortfall)) {
+                terminal.synthesizeDOBlock(is, shortfall);
+                available = AE2IntegrationHelper.getAvailableCount(terminal.getGrid(), is, true);
             }
         }
 
-        // 2. On-demand Domum Ornamentum Synthesis
-        if (DomumOrnamentumHelper.isDOBlock(is) && terminal.canSynthesizeDOBlock(is, is.getCount())) {
-            terminal.synthesizeDOBlock(is, is.getCount());
-            // Extract the synthesized items from AE2 (they were inserted by synthesizeDOBlock)
-            ItemStack doStack = AE2IntegrationHelper.extractItem(
-                    terminal.getGrid(), is.copyWithCount(is.getCount()), terminal.getActionSource());
-            if (!doStack.isEmpty()) {
-                ItemStack remainder = ItemHandlerHelper.insertItem(worker.getInventoryCitizen(), doStack, false);
+        // 3. Atomic full-stack AE2 Storage Extraction (matches vanilla TileEntityRack behavior)
+        if (available >= is.getCount()) {
+            ItemStack extracted = AE2IntegrationHelper.extractItem(
+                    terminal.getGrid(),
+                    is,
+                    terminal.getActionSource()
+            );
+
+            if (!extracted.isEmpty()) {
+                ItemStack remainder = ItemHandlerHelper.insertItem(worker.getInventoryCitizen(), extracted, false);
                 if (!remainder.isEmpty()) {
                     AE2IntegrationHelper.insertItem(terminal.getGrid(), remainder, terminal.getActionSource());
                 }
-                if (remainder.getCount() < doStack.getCount()) {
+                if (remainder.getCount() < extracted.getCount()) {
                     worker.swing(InteractionHand.MAIN_HAND);
                     clearWaitTicks(worker.getId());
-                    AE2Colonies.LOGGER.debug("Courier {} received synthesized DO block {} from terminal at {}",
-                            worker.getName().getString(), doStack, terminal.getBlockPos());
+                    AE2Colonies.LOGGER.debug("Courier {} extracted {} from AE2 terminal at {}",
+                            worker.getName().getString(), extracted, terminal.getBlockPos());
                     return Boolean.TRUE;
                 }
             }
         }
 
-        // 3. AE2 Autocrafting Wait Logic
+        // 4. Trigger on-demand autocrafting if not yet started
+        if (terminal.isAllowAutocraft() && !terminal.isCrafting(is)
+                && !DomumOrnamentumHelper.isDOBlock(is) && !terminal.isCraftingFailedRecently(is)) {
+            int shortfall = is.getCount() - available;
+            if (shortfall > 0 && terminal.getGrid() != null && !terminal.getGrid().getCraftingService().getCpus().isEmpty()) {
+                if (AE2IntegrationHelper.canCraft(terminal.getGrid(), is, shortfall)
+                        || terminal.getDelegationCoordinator().canDelegate(is, shortfall)) {
+                    terminal.queueCraftingRequest(is, shortfall, "Courier: " + worker.getName().getString());
+                }
+            }
+        }
+
+        // 5. AE2 Autocrafting / DO Ingredient Crafting Wait Logic
         if (terminal.isAllowAutocraft() && terminal.isCrafting(is)) {
             int entityId = worker.getId();
             long currentProgress = terminal.getCraftedProgress(is);
@@ -223,5 +228,10 @@ public class CourierTerminalGatherHelper {
     public static void clearWaitTicks(int entityId) {
         CRAFTING_WAIT_TICKS.remove(entityId);
         LAST_CRAFTED_PROGRESS.remove(entityId);
+    }
+
+    public static void clearAllWaitTicks() {
+        CRAFTING_WAIT_TICKS.clear();
+        LAST_CRAFTED_PROGRESS.clear();
     }
 }

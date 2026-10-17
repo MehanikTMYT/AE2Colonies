@@ -6,9 +6,12 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "TileEntityWareHouseMixin",
+    "BuildingWareHouseMixin",
     "EntityAIWorkDeliverymanMixin",
     "NewEntityAIWorkDeliverymanMixin",
+    "AdvancedColoniesDeliverymanMixin",
     "InventoryUtilsMixin",
+    "FoodUtilsMixin",
     "AbstractWarehouseRequestResolverMixin",
     "MinecraftServerMixin",
     "RequestHandlerMixin",

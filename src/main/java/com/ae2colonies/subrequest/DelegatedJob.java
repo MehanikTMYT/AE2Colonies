@@ -26,6 +26,7 @@ public class DelegatedJob {
     @Nullable
     private String ae2JobId;
     private long lastStateChangeTick;
+    private boolean directIngredient = false;
 
     public DelegatedJob(
             @NotNull UUID jobId,
@@ -108,6 +109,14 @@ public class DelegatedJob {
 
     public void setAe2JobId(@Nullable String ae2JobId) {
         this.ae2JobId = ae2JobId;
+    }
+
+    public boolean isDirectIngredient() {
+        return directIngredient;
+    }
+
+    public void setDirectIngredient(boolean directIngredient) {
+        this.directIngredient = directIngredient;
     }
 
     public boolean isTimedOut(long currentTick, long timeoutTicks) {

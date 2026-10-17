@@ -213,12 +213,15 @@ public class MEArchitectsCutterBlockEntity extends AENetworkedBlockEntity
                             progress++;
                             if (progress >= MAX_PROGRESS) {
                                 progress = 0;
-                                IMateriallyTexturedBlock mtb = DomumOrnamentumHelper.getDOBlock(template);
-                                int compCount = (mtb != null) ? mtb.getComponents().size() : 1;
-                                for (int i = 0; i < compCount && i < 4; i++) {
-                                    ItemStack in = inventory.getStackInSlot(i + 1);
-                                    if (!in.isEmpty()) {
-                                        in.shrink(1);
+                                int[] assignedSlots = DomumOrnamentumHelper.resolveComponentInputSlots(template, inputs);
+                                if (assignedSlots != null) {
+                                    for (int slotIdx : assignedSlots) {
+                                        if (slotIdx >= 0 && slotIdx < 4) {
+                                            ItemStack in = inventory.getStackInSlot(slotIdx + 1);
+                                            if (!in.isEmpty()) {
+                                                in.shrink(1);
+                                            }
+                                        }
                                     }
                                 }
 

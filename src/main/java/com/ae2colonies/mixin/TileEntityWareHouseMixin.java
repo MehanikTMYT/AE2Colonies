@@ -28,7 +28,11 @@ public abstract class TileEntityWareHouseMixin {
      * Prevents MineColonies serialization crash (ItemStack count must be [1;99]).
      */
     private static void addSafeStacks(List<Tuple<ItemStack, BlockPos>> list, ItemStack stack, BlockPos pos) {
-        int remaining = stack.getCount();
+        addSafeStacks(list, stack, stack.getCount(), pos);
+    }
+
+    private static void addSafeStacks(List<Tuple<ItemStack, BlockPos>> list, ItemStack stack, int totalCount, BlockPos pos) {
+        int remaining = totalCount;
         int maxSize = Math.min(stack.getMaxStackSize(), 64);
         while (remaining > 0) {
             int chunk = Math.min(remaining, maxSize);
@@ -85,15 +89,20 @@ public abstract class TileEntityWareHouseMixin {
                                 com.minecolonies.api.colony.requestsystem.request.IRequest<? extends com.minecolonies.api.colony.requestsystem.requestable.IDeliverable> activeReq =
                                         com.ae2colonies.colony.WarehouseRequestContext.getCurrentRequest();
                                 if (activeReq != null) {
+                                    java.util.List<ItemStack> reqStacks = new java.util.ArrayList<>();
                                     com.minecolonies.api.colony.requestsystem.requestable.IDeliverable deliverable = activeReq.getRequest();
                                     if (deliverable instanceof com.minecolonies.api.colony.requestsystem.requestable.IConcreteDeliverable concrete) {
-                                        for (ItemStack reqStack : concrete.getRequestedItems()) {
-                                            if (!reqStack.isEmpty() && itemStackSelectionPredicate.test(reqStack)
-                                                    && com.ae2colonies.domum.DomumOrnamentumHelper.isDOBlock(reqStack)) {
-                                                if (terminal.canSynthesizeDOBlock(reqStack, needed)) {
-                                                    cir.setReturnValue(true);
-                                                    return;
-                                                }
+                                        reqStacks.addAll(concrete.getRequestedItems());
+                                    }
+                                    if (reqStacks.isEmpty() && activeReq.getDisplayStacks() != null) {
+                                        reqStacks.addAll(activeReq.getDisplayStacks());
+                                    }
+                                    for (ItemStack reqStack : reqStacks) {
+                                        if (!reqStack.isEmpty() && itemStackSelectionPredicate.test(reqStack)
+                                                && com.ae2colonies.domum.DomumOrnamentumHelper.isDOBlock(reqStack)) {
+                                            if (terminal.canSynthesizeDOBlock(reqStack, needed)) {
+                                                cir.setReturnValue(true);
+                                                return;
                                             }
                                         }
                                     }
@@ -103,7 +112,7 @@ public abstract class TileEntityWareHouseMixin {
                                 if (!terminal.getGrid().getCraftingService().getCpus().isEmpty()) {
                                     for (appeng.api.stacks.AEKey key : terminal.getGrid().getCraftingService().getCraftables(k -> k instanceof appeng.api.stacks.AEItemKey)) {
                                         if (key instanceof appeng.api.stacks.AEItemKey itemKey) {
-                                            ItemStack candidate = itemKey.toStack(needed);
+                                            ItemStack candidate = itemKey.toStack(1);
                                             if (itemStackSelectionPredicate.test(candidate) && !terminal.isCraftingFailedRecently(candidate)) {
                                                 if (terminal.isCrafting(candidate)
                                                         || AE2IntegrationHelper.canCraft(terminal.getGrid(), candidate, needed)
@@ -270,15 +279,19 @@ public abstract class TileEntityWareHouseMixin {
                 boolean hasCpus = !terminal.getGrid().getCraftingService().getCpus().isEmpty();
                 com.minecolonies.api.colony.requestsystem.requestable.IDeliverable deliverable = activeReq.getRequest();
 
-                if (deliverable instanceof com.minecolonies.api.colony.requestsystem.requestable.IConcreteDeliverable concrete) {
-                    for (ItemStack reqStack : concrete.getRequestedItems()) {
+                java.util.List<ItemStack> reqCandidates = (deliverable instanceof com.minecolonies.api.colony.requestsystem.requestable.IConcreteDeliverable concrete)
+                        ? concrete.getRequestedItems()
+                        : activeReq.getDisplayStacks();
+
+                if (reqCandidates != null && !reqCandidates.isEmpty()) {
+                    for (ItemStack reqStack : reqCandidates) {
                         if (reqStack.isEmpty() || !itemStackSelectionPredicate.test(reqStack)) {
                             continue;
                         }
                         if (com.ae2colonies.domum.DomumOrnamentumHelper.isDOBlock(reqStack)) {
                             if (terminal.canSynthesizeDOBlock(reqStack, needed)) {
                                 terminal.synthesizeDOBlock(reqStack, needed);
-                                craftStack = reqStack.copyWithCount(needed);
+                                craftStack = reqStack.copyWithCount(1);
                                 craftCount = needed;
                                 break;
                             }
@@ -286,23 +299,24 @@ public abstract class TileEntityWareHouseMixin {
                             if (terminal.isCrafting(reqStack)
                                     || AE2IntegrationHelper.canCraft(terminal.getGrid(), reqStack, needed)
                                     || terminal.getDelegationCoordinator().canDelegate(reqStack, needed)) {
-                                terminal.queueCraftingRequest(reqStack, needed, "Colony Request");
-                                craftStack = reqStack.copyWithCount(needed);
+                                terminal.queueCraftingRequest(reqStack.copyWithCount(1), needed, "Colony Request");
+                                craftStack = reqStack.copyWithCount(1);
                                 craftCount = needed;
                                 break;
                             }
                         }
                     }
-                } else if (hasCpus) {
+                }
+                if (craftStack.isEmpty() && hasCpus) {
                     for (appeng.api.stacks.AEKey key : terminal.getGrid().getCraftingService().getCraftables(k -> k instanceof appeng.api.stacks.AEItemKey)) {
                         if (key instanceof appeng.api.stacks.AEItemKey itemKey) {
-                            ItemStack candidate = itemKey.toStack(needed);
+                            ItemStack candidate = itemKey.toStack(1);
                             if (!terminal.isCraftingFailedRecently(candidate) && itemStackSelectionPredicate.test(candidate)) {
                                 if (terminal.isCrafting(candidate)
                                         || AE2IntegrationHelper.canCraft(terminal.getGrid(), candidate, needed)
                                         || terminal.getDelegationCoordinator().canDelegate(candidate, needed)) {
                                     terminal.queueCraftingRequest(candidate, needed, "Colony Request");
-                                    craftStack = candidate.copyWithCount(needed);
+                                    craftStack = candidate;
                                     craftCount = needed;
                                     break;
                                 }
@@ -318,7 +332,7 @@ public abstract class TileEntityWareHouseMixin {
                 if (!craftStack.isEmpty() && !craftCombined
                         && ItemStack.isSameItemSameComponents(storageStack, craftStack)) {
                     int combinedTotal = storageStack.getCount() + craftCount;
-                    addSafeStacks(list, storageStack.copyWithCount(combinedTotal), terminal.getBlockPos());
+                    addSafeStacks(list, storageStack, combinedTotal, terminal.getBlockPos());
                     craftCombined = true;
                 } else {
                     addSafeStacks(list, storageStack, terminal.getBlockPos());
@@ -326,7 +340,7 @@ public abstract class TileEntityWareHouseMixin {
             }
 
             if (!craftStack.isEmpty() && !craftCombined) {
-                addSafeStacks(list, craftStack, terminal.getBlockPos());
+                addSafeStacks(list, craftStack, craftCount, terminal.getBlockPos());
             }
 
             totalFound += terminalStorageFound + craftCount;

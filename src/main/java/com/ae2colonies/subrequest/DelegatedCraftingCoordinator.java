@@ -68,6 +68,10 @@ public class DelegatedCraftingCoordinator {
             return false;
         }
 
+        if (terminal.isCraftingFailedRecently(targetStack)) {
+            return false;
+        }
+
         long nonTerminalCount = activeJobs.values().stream().filter(j -> !j.getState().isTerminal()).count();
         if (nonTerminalCount >= AE2ColoniesConfig.MAX_CONCURRENT_DELEGATED_JOBS.get()) {
             return false;
@@ -78,12 +82,112 @@ public class DelegatedCraftingCoordinator {
         }
 
         IWareHouse warehouse = WarehouseMEBridge.getWarehouseForTerminal(terminal);
-        if (warehouse == null) {
+        if (warehouse == null || warehouse.getColony() == null) {
             return false;
         }
 
         List<ItemStack> missing = AE2IntegrationHelper.findMissingIngredients(terminal.getGrid(), targetStack, amount);
-        return !missing.isEmpty();
+        if (missing.isEmpty()) {
+            return false;
+        }
+
+        IColony colony = warehouse.getColony();
+        for (ItemStack ingredient : missing) {
+            if (!canColonyProvideIngredient(colony, ingredient)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Determines whether a missing raw/base ingredient (e.g. for Domum Ornamentum synthesis
+     * when no AE2 pattern exists for that base block) can be requested directly from the colony.
+     */
+    public boolean canDelegateDirectIngredient(@NotNull ItemStack ingredientStack, int amount) {
+        if (!AE2ColoniesConfig.ENABLE_SUB_REQUEST_DELEGATION.get()) {
+            return false;
+        }
+
+        if (!terminal.isTerminalOnline() || !terminal.isAllowAutocraft() || !terminal.isAllowDeposit()
+                || ingredientStack.isEmpty() || amount <= 0) {
+            return false;
+        }
+
+        if (terminal.isCraftingFailedRecently(ingredientStack)) {
+            return false;
+        }
+
+        long nonTerminalCount = activeJobs.values().stream().filter(j -> !j.getState().isTerminal()).count();
+        if (nonTerminalCount >= AE2ColoniesConfig.MAX_CONCURRENT_DELEGATED_JOBS.get()) {
+            return false;
+        }
+
+        if (isDelegating(ingredientStack)) {
+            return true;
+        }
+
+        IWareHouse warehouse = WarehouseMEBridge.getWarehouseForTerminal(terminal);
+        if (warehouse == null || warehouse.getColony() == null) {
+            return false;
+        }
+
+        return canColonyProvideIngredient(warehouse.getColony(), ingredientStack.copyWithCount(Math.min(amount, ingredientStack.getMaxStackSize())));
+    }
+
+    /**
+     * Checks if any non-Warehouse building in the colony has a crafting recipe or existing stock
+     * to provide the requested ingredient.
+     */
+    private boolean canColonyProvideIngredient(@NotNull IColony colony, @NotNull ItemStack ingredient) {
+        if (ingredient.isEmpty() || colony.getServerBuildingManager() == null) {
+            return false;
+        }
+        com.minecolonies.api.crafting.ItemStorage targetStorage = new com.minecolonies.api.crafting.ItemStorage(ingredient);
+        for (com.minecolonies.api.colony.buildings.IBuilding building : colony.getServerBuildingManager().getBuildings().values()) {
+            if (building instanceof IWareHouse) {
+                continue;
+            }
+            for (com.minecolonies.api.colony.buildings.modules.ICraftingBuildingModule module :
+                    building.getModulesByType(com.minecolonies.api.colony.buildings.modules.ICraftingBuildingModule.class)) {
+                if (module.getFirstRecipe(stack -> !stack.isEmpty()
+                        && com.minecolonies.api.util.ItemStackUtils.compareItemStacksIgnoreStackSize(stack, ingredient)) != null) {
+                    return true;
+                }
+            }
+            if (com.minecolonies.api.util.InventoryUtils.getCountFromBuilding(building, targetStorage) >= ingredient.getCount()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether a delegated sub-request token has failed, been cancelled, or fallen back
+     * to the player/retrying resolver (meaning no colony worker could fulfill it).
+     */
+    private boolean isSubRequestUnresolvableByColony(@NotNull IColony colony, @NotNull IToken<?> token) {
+        try {
+            com.minecolonies.api.colony.requestsystem.manager.IRequestManager rm = colony.getRequestManager();
+            if (rm == null) {
+                return false;
+            }
+            com.minecolonies.api.colony.requestsystem.request.IRequest<?> req = rm.getRequestForToken(token);
+            if (req == null) {
+                return false; // Null means already completed and cleaned up
+            }
+            RequestState state = req.getState();
+            if (state == RequestState.FAILED || state == RequestState.CANCELLED || state == RequestState.OVERRULED) {
+                return true;
+            }
+            com.minecolonies.api.colony.requestsystem.resolver.IRequestResolver<?> resolver = rm.getResolverForRequest(token);
+            if (resolver instanceof com.minecolonies.api.colony.requestsystem.resolver.player.IPlayerRequestResolver
+                    || resolver instanceof com.minecolonies.api.colony.requestsystem.resolver.retrying.IRetryingRequestResolver) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     /**
@@ -102,7 +206,7 @@ public class DelegatedCraftingCoordinator {
         }
 
         IWareHouse warehouse = WarehouseMEBridge.getWarehouseForTerminal(terminal);
-        if (warehouse == null) {
+        if (warehouse == null || warehouse.getColony() == null) {
             return null;
         }
 
@@ -111,10 +215,58 @@ public class DelegatedCraftingCoordinator {
             return null;
         }
 
+        return submitDelegatedJob(warehouse, warehouse.getColony(), targetStack, amount, requesterName, currentTick, missing, false);
+    }
+
+    /**
+     * Starts a direct ingredient delegation job (without requiring an AE2 pattern for the ingredient itself),
+     * used when a Domum Ornamentum block requires a base material that is crafted by a colony worker.
+     */
+    @Nullable
+    public DelegatedJob startDirectIngredientDelegation(
+            @NotNull ItemStack ingredientStack,
+            int amount,
+            @NotNull String requesterName,
+            long currentTick
+    ) {
+        if (isDelegating(ingredientStack) || !canDelegateDirectIngredient(ingredientStack, amount)) {
+            return null;
+        }
+
+        IWareHouse warehouse = WarehouseMEBridge.getWarehouseForTerminal(terminal);
+        if (warehouse == null || warehouse.getColony() == null) {
+            return null;
+        }
+
+        List<ItemStack> missing = new ArrayList<>();
+        int maxStack = Math.min(ingredientStack.getMaxStackSize(), 64);
+        int remaining = amount;
+        while (remaining > 0) {
+            int chunk = Math.min(remaining, maxStack);
+            missing.add(ingredientStack.copyWithCount(chunk));
+            remaining -= chunk;
+        }
+
+        return submitDelegatedJob(warehouse, warehouse.getColony(), ingredientStack.copyWithCount(1), amount, requesterName, currentTick, missing, true);
+    }
+
+    @Nullable
+    private DelegatedJob submitDelegatedJob(
+            @NotNull IWareHouse warehouse,
+            @NotNull IColony colony,
+            @NotNull ItemStack targetStack,
+            int amount,
+            @NotNull String requesterName,
+            long currentTick,
+            @NotNull List<ItemStack> missing,
+            boolean directIngredient
+    ) {
         UUID jobId = UUID.randomUUID();
         DelegatedJob job = new DelegatedJob(jobId, targetStack, amount, requesterName, currentTick, missing);
+        job.setDirectIngredient(directIngredient);
 
         // Submit sub-requests to MineColonies via the Warehouse
+        boolean allCreatedAndAssigned = true;
         for (ItemStack ingredient : missing) {
             try {
                 com.minecolonies.api.colony.requestsystem.requestable.Stack stackRequestable =
@@ -122,22 +274,38 @@ public class DelegatedCraftingCoordinator {
                 IToken<?> token = warehouse.createRequest(stackRequestable, false);
                 if (token != null) {
                     job.trackIngredientToken(ingredient, token);
+                    if (isSubRequestUnresolvableByColony(colony, token)) {
+                        AE2Colonies.LOGGER.warn("Delegated sub-request for {} fell back to player/retrying resolver — aborting delegation for {}",
+                                ingredient, targetStack);
+                        allCreatedAndAssigned = false;
+                        break;
+                    }
                     AE2Colonies.LOGGER.info("Delegated sub-request created for {} x{} via Warehouse at {} (Job: {})",
                             ingredient, ingredient.getCount(), warehouse.getPosition(), jobId);
                 } else {
                     AE2Colonies.LOGGER.warn("Failed to create sub-request token for {} (Warehouse returned null token)", ingredient);
+                    allCreatedAndAssigned = false;
+                    break;
                 }
             } catch (Exception e) {
                 AE2Colonies.LOGGER.error("Exception creating sub-request for {} in MineColonies: {}", ingredient, e.getMessage());
+                allCreatedAndAssigned = false;
+                break;
             }
+        }
+
+        if (!allCreatedAndAssigned) {
+            cancelJobSubRequests(job);
+            terminal.markCraftingFailed(targetStack);
+            return null;
         }
 
         job.setState(DelegatedJobState.WAITING_FOR_COLONY, currentTick);
         activeJobs.put(jobId, job);
         terminal.setChanged();
 
-        AE2Colonies.LOGGER.info("Started DelegatedCraftingJob {} for {} x{} (waiting on {} missing ingredients)",
-                jobId, targetStack, amount, missing.size());
+        AE2Colonies.LOGGER.info("Started DelegatedCraftingJob {} for {} x{} (waiting on {} missing ingredients, direct={})",
+                jobId, targetStack, amount, missing.size(), directIngredient);
         return job;
     }
 
@@ -152,6 +320,8 @@ public class DelegatedCraftingCoordinator {
 
         long timeoutTicks = AE2ColoniesConfig.SUB_REQUEST_TIMEOUT_TICKS.get();
         List<UUID> toRemove = new ArrayList<>();
+        IWareHouse warehouse = WarehouseMEBridge.getWarehouseForTerminal(terminal);
+        IColony colony = warehouse != null ? warehouse.getColony() : null;
 
         for (DelegatedJob job : activeJobs.values()) {
             // Check timeout
@@ -160,6 +330,7 @@ public class DelegatedCraftingCoordinator {
                         job.getJobId(), timeoutTicks, job.getTargetStack());
                 cancelJobSubRequests(job);
                 job.setState(DelegatedJobState.CANCELLED, currentTick);
+                terminal.markCraftingFailed(job.getTargetStack());
                 terminal.setChanged();
 
                 com.ae2colonies.colony.ColonyNotificationHelper.sendColonyNotification(
@@ -175,8 +346,34 @@ public class DelegatedCraftingCoordinator {
 
             switch (job.getState()) {
                 case WAITING_FOR_COLONY -> {
+                    // Check if any sub-request failed or fell back to player resolver
+                    if (colony != null) {
+                        boolean anySubFailed = false;
+                        for (IToken<?> token : job.getPendingIngredients().values()) {
+                            if (isSubRequestUnresolvableByColony(colony, token)) {
+                                anySubFailed = true;
+                                break;
+                            }
+                        }
+                        if (anySubFailed) {
+                            AE2Colonies.LOGGER.warn("Sub-request for DelegatedCraftingJob {} failed or became unresolvable by colony — falling back for {}",
+                                    job.getJobId(), job.getTargetStack());
+                            cancelJobSubRequests(job);
+                            job.setState(DelegatedJobState.FAILED, currentTick);
+                            terminal.markCraftingFailed(job.getTargetStack());
+                            terminal.setChanged();
+                            continue;
+                        }
+                    }
+
                     // Check if all required ingredients have arrived in ME storage
                     if (terminal.getGrid() != null) {
+                        if (job.getRequiredIngredients().isEmpty()) {
+                            job.setState(DelegatedJobState.CANCELLED, currentTick);
+                            terminal.setChanged();
+                            continue;
+                        }
+
                         // Aggregate required totals per item to handle multiple split stacks correctly
                         Map<AEItemKey, Long> requiredTotals = new HashMap<>();
                         for (ItemStack ingredient : job.getRequiredIngredients()) {
@@ -186,7 +383,7 @@ public class DelegatedCraftingCoordinator {
                             }
                         }
 
-                        boolean allPresent = true;
+                        boolean allPresent = !requiredTotals.isEmpty();
                         for (Map.Entry<AEItemKey, Long> entry : requiredTotals.entrySet()) {
                             long inStorage = AE2IntegrationHelper.getAvailableCount(terminal.getGrid(), entry.getKey().toStack(), false);
                             if (inStorage < entry.getValue()) {
@@ -196,19 +393,26 @@ public class DelegatedCraftingCoordinator {
                         }
 
                         if (allPresent) {
-                            AE2Colonies.LOGGER.info("All ingredients arrived in ME storage for DelegatedCraftingJob {}! Triggering AE2 craft for {} x{}",
-                                    job.getJobId(), job.getTargetStack(), job.getTargetAmount());
-                            // Set to AE2_CRAFTING before queuing request so isDelegating() returns false
-                            // and does not block requestCrafting()!
-                            job.setState(DelegatedJobState.AE2_CRAFTING, currentTick);
+                            if (job.isDirectIngredient()) {
+                                AE2Colonies.LOGGER.info("Direct ingredient arrived in ME storage for DelegatedCraftingJob {} ({} x{})!",
+                                        job.getJobId(), job.getTargetStack(), job.getTargetAmount());
+                                job.setState(DelegatedJobState.COMPLETED, currentTick);
+                                terminal.setChanged();
+                            } else {
+                                AE2Colonies.LOGGER.info("All ingredients arrived in ME storage for DelegatedCraftingJob {}! Triggering AE2 craft for {} x{}",
+                                        job.getJobId(), job.getTargetStack(), job.getTargetAmount());
+                                // Set to AE2_CRAFTING before queuing request so isDelegating() returns false
+                                // and does not block requestCrafting()!
+                                job.setState(DelegatedJobState.AE2_CRAFTING, currentTick);
 
-                            // Trigger the actual AE2 autocrafting job now that all ingredients are present
-                            terminal.queueCraftingRequest(
-                                    job.getTargetStack(),
-                                    job.getTargetAmount(),
-                                    "Delegated: " + job.getRequesterName()
-                            );
-                            terminal.setChanged();
+                                // Trigger the actual AE2 autocrafting job now that all ingredients are present
+                                terminal.queueCraftingRequest(
+                                        job.getTargetStack(),
+                                        job.getTargetAmount(),
+                                        "Delegated: " + job.getRequesterName()
+                                );
+                                terminal.setChanged();
+                            }
                         }
                     }
                 }
@@ -222,6 +426,9 @@ public class DelegatedCraftingCoordinator {
                                 AE2Colonies.LOGGER.info("DelegatedCraftingJob {} completed successfully! Target item {} is ready in ME storage.",
                                         job.getJobId(), job.getTargetStack());
                                 job.setState(DelegatedJobState.COMPLETED, currentTick);
+                                terminal.setChanged();
+                            } else if (terminal.isCraftingFailedRecently(job.getTargetStack())) {
+                                job.setState(DelegatedJobState.FAILED, currentTick);
                                 terminal.setChanged();
                             }
                         }
@@ -288,17 +495,30 @@ public class DelegatedCraftingCoordinator {
     public void save(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
         ListTag list = new ListTag();
         for (DelegatedJob job : activeJobs.values()) {
+            if (job.getState().isTerminal()) {
+                continue;
+            }
             CompoundTag jobTag = new CompoundTag();
             jobTag.putUUID("JobId", job.getJobId());
             jobTag.putString("Requester", job.getRequesterName());
             jobTag.putInt("TargetAmount", job.getTargetAmount());
             jobTag.putString("State", job.getState().name());
             jobTag.putLong("CreatedTick", job.getCreatedTick());
+            jobTag.putBoolean("DirectIngredient", job.isDirectIngredient());
 
             Tag stackTag = ItemStack.OPTIONAL_CODEC.encodeStart(
                     provider.createSerializationContext(NbtOps.INSTANCE), job.getTargetStack()
             ).result().orElse(new CompoundTag());
             jobTag.put("TargetStack", stackTag);
+
+            ListTag ingredientsTag = new ListTag();
+            for (ItemStack reqIng : job.getRequiredIngredients()) {
+                Tag ingTag = ItemStack.OPTIONAL_CODEC.encodeStart(
+                        provider.createSerializationContext(NbtOps.INSTANCE), reqIng
+                ).result().orElse(new CompoundTag());
+                ingredientsTag.add(ingTag);
+            }
+            jobTag.put("RequiredIngredients", ingredientsTag);
 
             list.add(jobTag);
         }
@@ -318,19 +538,39 @@ public class DelegatedCraftingCoordinator {
                 String requester = jobTag.getString("Requester");
                 int amount = jobTag.getInt("TargetAmount");
                 String stateName = jobTag.getString("State");
-                long createdTick = jobTag.getLong("CreatedTick");
+                boolean directIngredient = jobTag.getBoolean("DirectIngredient");
 
                 ItemStack targetStack = ItemStack.OPTIONAL_CODEC.parse(
                         provider.createSerializationContext(NbtOps.INSTANCE), jobTag.get("TargetStack")
                 ).result().orElse(ItemStack.EMPTY);
 
-                if (!targetStack.isEmpty()) {
-                    DelegatedJob job = new DelegatedJob(jobId, targetStack, amount, requester, createdTick, Collections.emptyList());
-                    try {
-                        job.setState(DelegatedJobState.valueOf(stateName), createdTick);
-                    } catch (Exception e) {
-                        job.setState(DelegatedJobState.WAITING_FOR_COLONY, createdTick);
+                List<ItemStack> requiredIngredients = new ArrayList<>();
+                if (jobTag.contains("RequiredIngredients", Tag.TAG_LIST)) {
+                    ListTag ingredientsTag = jobTag.getList("RequiredIngredients", Tag.TAG_COMPOUND);
+                    for (int j = 0; j < ingredientsTag.size(); j++) {
+                        ItemStack ing = ItemStack.OPTIONAL_CODEC.parse(
+                                provider.createSerializationContext(NbtOps.INSTANCE), ingredientsTag.getCompound(j)
+                        ).result().orElse(ItemStack.EMPTY);
+                        if (!ing.isEmpty()) {
+                            requiredIngredients.add(ing);
+                        }
                     }
+                }
+
+                if (!targetStack.isEmpty()) {
+                    DelegatedJobState state;
+                    try {
+                        state = DelegatedJobState.valueOf(stateName);
+                    } catch (Exception e) {
+                        state = DelegatedJobState.WAITING_FOR_COLONY;
+                    }
+                    if (state.isTerminal() || (state == DelegatedJobState.WAITING_FOR_COLONY && requiredIngredients.isEmpty())) {
+                        continue;
+                    }
+                    // Rebase createdTick to 0 on load since terminal.tickCounter starts at 0
+                    DelegatedJob job = new DelegatedJob(jobId, targetStack, amount, requester, 0L, requiredIngredients);
+                    job.setDirectIngredient(directIngredient);
+                    job.setState(state, 0L);
                     activeJobs.put(jobId, job);
                 }
             } catch (Exception e) {

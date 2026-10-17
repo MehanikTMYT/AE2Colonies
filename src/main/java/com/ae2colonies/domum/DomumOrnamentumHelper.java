@@ -88,13 +88,24 @@ public class DomumOrnamentumHelper {
 
         for (IMateriallyTexturedBlockComponent comp : components) {
             Block block = textured.get(comp.getId());
-            if (block == null && !comp.isOptional()) {
+            if ((block == null || block == Blocks.AIR) && !comp.isOptional()) {
                 block = comp.getDefault();
             }
             if (block != null && block != Blocks.AIR) {
                 Item item = block.asItem();
                 if (item != Items.AIR) {
-                    ingredients.add(new ItemStack(item, 1));
+                    ItemStack newIng = new ItemStack(item, 1);
+                    boolean merged = false;
+                    for (ItemStack existing : ingredients) {
+                        if (ItemStack.isSameItemSameComponents(existing, newIng)) {
+                            existing.grow(1);
+                            merged = true;
+                            break;
+                        }
+                    }
+                    if (!merged) {
+                        ingredients.add(newIng);
+                    }
                 }
             }
         }
@@ -103,19 +114,98 @@ public class DomumOrnamentumHelper {
             return null;
         }
 
-        int yield = 1;
+        int minYield = Math.max(1, components.size());
+        int yield = minYield;
         if (level != null) {
             Collection<RecipeHolder<ArchitectsCutterRecipe>> recipes =
                     level.getRecipeManager().getAllRecipesFor(ModRecipeTypes.ARCHITECTS_CUTTER.get());
             for (RecipeHolder<ArchitectsCutterRecipe> holder : recipes) {
                 if (holder.value().getBlock() == blockItem.getBlock()) {
-                    yield = Math.max(1, holder.value().getCount());
+                    yield = Math.max(minYield, holder.value().getCount());
                     break;
                 }
             }
         }
 
         return new DOMaterialCost(ingredients, yield);
+    }
+
+    /**
+     * Resolves which input slot (0-indexed into inputItems) provides the material for each component.
+     * Supports both positional slots (1 item per slot) and stacked identical materials in a single slot.
+     * Returns null if any required component lacks an available BlockItem input.
+     */
+    @Nullable
+    public static int[] resolveComponentInputSlots(
+            @NotNull ItemStack template,
+            @NotNull List<ItemStack> inputItems
+    ) {
+        IMateriallyTexturedBlock mtb = getDOBlock(template);
+        if (mtb == null) {
+            return null;
+        }
+
+        List<IMateriallyTexturedBlockComponent> components = new ArrayList<>(mtb.getComponents());
+        int compCount = components.size();
+        int[] assignedSlot = new int[compCount];
+        java.util.Arrays.fill(assignedSlot, -1);
+
+        int[] remainingCounts = new int[inputItems.size()];
+        for (int j = 0; j < inputItems.size(); j++) {
+            ItemStack s = inputItems.get(j);
+            if (s != null && !s.isEmpty() && s.getItem() instanceof BlockItem) {
+                remainingCounts[j] = s.getCount();
+            }
+        }
+
+        // Pass 1: Positional slot match
+        for (int i = 0; i < compCount; i++) {
+            if (i < inputItems.size() && remainingCounts[i] > 0) {
+                assignedSlot[i] = i;
+                remainingCounts[i]--;
+            }
+        }
+
+        MaterialTextureData templateData = MaterialTextureData.readFromItemStack(template);
+        Map<ResourceLocation, Block> textured = templateData.getTexturedComponents();
+
+        // Pass 2: Fallback to any slot with remaining items (preferring template material match)
+        for (int i = 0; i < compCount; i++) {
+            if (assignedSlot[i] != -1) {
+                continue;
+            }
+            IMateriallyTexturedBlockComponent comp = components.get(i);
+            Block expectedBlock = textured.getOrDefault(comp.getId(), comp.getDefault());
+
+            int matchedSlot = -1;
+            if (expectedBlock != null && expectedBlock != Blocks.AIR) {
+                for (int j = 0; j < inputItems.size(); j++) {
+                    if (remainingCounts[j] > 0 && inputItems.get(j).getItem() instanceof BlockItem inBi) {
+                        if (inBi.getBlock() == expectedBlock) {
+                            matchedSlot = j;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (matchedSlot == -1) {
+                for (int j = 0; j < inputItems.size(); j++) {
+                    if (remainingCounts[j] > 0) {
+                        matchedSlot = j;
+                        break;
+                    }
+                }
+            }
+
+            if (matchedSlot != -1) {
+                assignedSlot[i] = matchedSlot;
+                remainingCounts[matchedSlot]--;
+            } else if (!comp.isOptional()) {
+                return null;
+            }
+        }
+
+        return assignedSlot;
     }
 
     /**
@@ -132,6 +222,11 @@ public class DomumOrnamentumHelper {
             return ItemStack.EMPTY;
         }
 
+        int[] assignedSlots = resolveComponentInputSlots(template, inputItems);
+        if (assignedSlots == null) {
+            return ItemStack.EMPTY;
+        }
+
         BlockItem blockItem = (BlockItem) template.getItem();
         List<IMateriallyTexturedBlockComponent> components = new ArrayList<>(mtb.getComponents());
 
@@ -140,28 +235,24 @@ public class DomumOrnamentumHelper {
 
         for (int i = 0; i < components.size(); i++) {
             IMateriallyTexturedBlockComponent comp = components.get(i);
-            ItemStack inStack = (i < inputItems.size()) ? inputItems.get(i) : ItemStack.EMPTY;
+            int slotIdx = assignedSlots[i];
+            ItemStack inStack = (slotIdx >= 0 && slotIdx < inputItems.size()) ? inputItems.get(slotIdx) : ItemStack.EMPTY;
 
             if (!inStack.isEmpty() && inStack.getItem() instanceof BlockItem inBi) {
                 Block b = inBi.getBlock();
                 builder.setComponent(comp.getId(), b);
                 matchedCount++;
             } else if (!comp.isOptional()) {
-                MaterialTextureData templateData = MaterialTextureData.readFromItemStack(template);
-                Block templateBlock = templateData.getTexturedComponents().get(comp.getId());
-                if (templateBlock != null) {
-                    builder.setComponent(comp.getId(), templateBlock);
-                } else {
-                    builder.setComponent(comp.getId(), comp.getDefault());
-                }
+                return ItemStack.EMPTY;
             }
         }
 
-        if (matchedCount == 0 && !inputItems.isEmpty()) {
+        if (matchedCount == 0) {
             return ItemStack.EMPTY;
         }
 
-        int yield = 1;
+        int minYield = Math.max(1, components.size());
+        int yield = minYield;
         DataComponentPatch patch = DataComponentPatch.EMPTY;
 
         if (level != null) {
@@ -169,7 +260,7 @@ public class DomumOrnamentumHelper {
                     level.getRecipeManager().getAllRecipesFor(ModRecipeTypes.ARCHITECTS_CUTTER.get());
             for (RecipeHolder<ArchitectsCutterRecipe> holder : recipes) {
                 if (holder.value().getBlock() == blockItem.getBlock()) {
-                    yield = Math.max(1, holder.value().getCount());
+                    yield = Math.max(minYield, holder.value().getCount());
                     patch = holder.value().getComponentPatch();
                     break;
                 }

@@ -173,6 +173,7 @@ public class ColonyCraftingTracker {
         if (info != null) {
             info.setFinished(true);
         }
+        removeJob(link);
     }
 
     public void onJobCanceled(@NotNull ICraftingLink link) {
@@ -180,6 +181,7 @@ public class ColonyCraftingTracker {
         if (info != null) {
             info.setCanceled(true);
         }
+        removeJob(link);
     }
 
     public void removeJob(@NotNull ICraftingLink link) {
@@ -189,7 +191,19 @@ public class ColonyCraftingTracker {
         }
     }
 
+    private void cleanupFinishedJobs() {
+        for (CraftingJobInfo info : new ArrayList<>(jobsByLinkId.values())) {
+            if (info.isFinished() || info.isCanceled()) {
+                if (info.getLink() != null) {
+                    jobsByLinkId.remove(info.getLink().getCraftingID());
+                }
+                jobsByToken.remove(info.getTokenString());
+            }
+        }
+    }
+
     public ImmutableSet<ICraftingLink> getRequestedJobs() {
+        cleanupFinishedJobs();
         ImmutableSet.Builder<ICraftingLink> builder = ImmutableSet.builder();
         for (CraftingJobInfo info : jobsByLinkId.values()) {
             if (!info.isFinished() && !info.isCanceled() && info.getLink() != null) {
@@ -200,6 +214,7 @@ public class ColonyCraftingTracker {
     }
 
     public List<CraftingJobInfo> getActiveJobs() {
+        cleanupFinishedJobs();
         List<CraftingJobInfo> list = new ArrayList<>();
         for (CraftingJobInfo info : jobsByLinkId.values()) {
             if (!info.isFinished() && !info.isCanceled()) {
@@ -213,17 +228,23 @@ public class ColonyCraftingTracker {
         List<CraftingJobInfo> active = getActiveJobs();
         if (index < 0 || index >= active.size()) return false;
         CraftingJobInfo job = active.get(index);
+        job.setCanceled(true);
         if (job.getLink() != null) {
             job.getLink().cancel();
+            removeJob(job.getLink());
+        } else {
+            jobsByToken.remove(job.getTokenString());
         }
-        job.setCanceled(true);
         return true;
     }
 
     public void writeToNBT(CompoundTag tag, HolderLookup.Provider provider) {
+        cleanupFinishedJobs();
         ListTag list = new ListTag();
         for (CraftingJobInfo info : jobsByLinkId.values()) {
-            list.add(info.writeToNBT(provider));
+            if (!info.isFinished() && !info.isCanceled()) {
+                list.add(info.writeToNBT(provider));
+            }
         }
         tag.put("ColonyCraftingJobs", list);
     }
@@ -235,10 +256,12 @@ public class ColonyCraftingTracker {
             ListTag list = tag.getList("ColonyCraftingJobs", Tag.TAG_COMPOUND);
             for (int i = 0; i < list.size(); i++) {
                 CraftingJobInfo info = CraftingJobInfo.readFromNBT(list.getCompound(i), provider, requester);
-                if (info.getLink() != null) {
-                    jobsByLinkId.put(info.getLink().getCraftingID(), info);
+                if (!info.isFinished() && !info.isCanceled()) {
+                    if (info.getLink() != null) {
+                        jobsByLinkId.put(info.getLink().getCraftingID(), info);
+                    }
+                    jobsByToken.put(info.getTokenString(), info);
                 }
-                jobsByToken.put(info.getTokenString(), info);
             }
         }
     }

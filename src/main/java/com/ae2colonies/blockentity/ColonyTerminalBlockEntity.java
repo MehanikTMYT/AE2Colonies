@@ -135,6 +135,10 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
     @Override
     public void onReady() {
         super.onReady();
+        if (level != null && !level.isClientSide()) {
+            this.redstoneDisabled = level.hasNeighborSignal(worldPosition);
+            updateOnlineBlockState();
+        }
         WarehouseMEBridge.registerTerminal(this);
     }
 
@@ -292,17 +296,21 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         super.setRemoved();
     }
 
-    @Override
-    public void onMainNodeStateChanged(IGridNodeListener.State state) {
-        super.onMainNodeStateChanged(state);
+    private void updateOnlineBlockState() {
         if (level != null && !level.isClientSide()) {
-            boolean online = getMainNode().isOnline();
+            boolean online = isTerminalOnline();
             BlockState currentState = getBlockState();
             if (currentState.hasProperty(ColonyTerminalBlock.ONLINE)
                     && currentState.getValue(ColonyTerminalBlock.ONLINE) != online) {
                 level.setBlock(worldPosition, currentState.setValue(ColonyTerminalBlock.ONLINE, online), 3);
             }
         }
+    }
+
+    @Override
+    public void onMainNodeStateChanged(IGridNodeListener.State state) {
+        super.onMainNodeStateChanged(state);
+        updateOnlineBlockState();
     }
 
     // --- ICraftingRequester Implementation ---
@@ -409,7 +417,11 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
     }
 
     public void setRedstoneDisabled(boolean disabled) {
-        this.redstoneDisabled = disabled;
+        if (this.redstoneDisabled != disabled) {
+            this.redstoneDisabled = disabled;
+            setChanged();
+            updateOnlineBlockState();
+        }
     }
 
     public void cancelCraftingJob(int index) {
@@ -466,23 +478,32 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         return getMainNode().getGrid();
     }
 
-    public boolean isCrafting(@NotNull ItemStack stack) {
+    private static boolean matchesCraftingStack(@NotNull ItemStack a, @NotNull ItemStack b) {
+        if (ItemStack.isSameItemSameComponents(a, b)) {
+            return true;
+        }
+        if (DomumOrnamentumHelper.isDOBlock(a) || DomumOrnamentumHelper.isDOBlock(b)) {
+            return false;
+        }
+        return a.getItem() == b.getItem();
+    }
+
+    public boolean isDirectCrafting(@NotNull ItemStack stack) {
         if (stack.isEmpty()) {
             return false;
         }
         for (ColonyCraftingTracker.CraftingJobInfo job : craftingTracker.getActiveJobs()) {
-            if (ItemStack.isSameItemSameComponents(job.getStack(), stack)
-                    || (job.getStack().getItem() == stack.getItem())) {
+            if (matchesCraftingStack(job.getStack(), stack)) {
                 return true;
             }
         }
         for (PendingCalculation pending : pendingCalculations) {
-            if (ItemStack.isSameItemSameComponents(pending.getStack(), stack)
-                    || (pending.getStack().getItem() == stack.getItem())) {
+            if (matchesCraftingStack(pending.getStack(), stack)) {
                 return true;
             }
         }
-        if (queuedCraftingItems.contains(stack.getItem())) {
+        AEItemKey key = AEItemKey.of(stack);
+        if (key != null && queuedCraftingItems.contains(key)) {
             return true;
         }
         if (delegationCoordinator.isDelegating(stack)) {
@@ -491,27 +512,67 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         return false;
     }
 
-    public long getCraftedProgress(@NotNull ItemStack stack) {
+    public boolean isCrafting(@NotNull ItemStack stack) {
+        if (stack.isEmpty()) {
+            return false;
+        }
+        if (isDirectCrafting(stack)) {
+            return true;
+        }
+        if (level != null && DomumOrnamentumHelper.isDOBlock(stack)) {
+            DomumOrnamentumHelper.DOMaterialCost cost = DomumOrnamentumHelper.getMaterialCost(level, stack);
+            if (cost != null) {
+                for (ItemStack ingredient : cost.getIngredients()) {
+                    if (isDirectCrafting(ingredient)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private long getDirectCraftedProgress(@NotNull ItemStack stack) {
         if (stack.isEmpty()) {
             return 0;
         }
         long total = 0;
         for (ColonyCraftingTracker.CraftingJobInfo job : craftingTracker.getActiveJobs()) {
-            if (ItemStack.isSameItemSameComponents(job.getStack(), stack)
-                    || (job.getStack().getItem() == stack.getItem())) {
+            if (matchesCraftingStack(job.getStack(), stack)) {
                 total += job.getAmountCrafted();
             }
         }
         return total;
     }
 
-    private final java.util.Set<Item> queuedCraftingItems = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    public long getCraftedProgress(@NotNull ItemStack stack) {
+        if (stack.isEmpty()) {
+            return 0;
+        }
+        long total = getDirectCraftedProgress(stack);
+        if (level != null && DomumOrnamentumHelper.isDOBlock(stack)) {
+            DomumOrnamentumHelper.DOMaterialCost cost = DomumOrnamentumHelper.getMaterialCost(level, stack);
+            if (cost != null) {
+                for (ItemStack ingredient : cost.getIngredients()) {
+                    total += getDirectCraftedProgress(ingredient);
+                }
+            }
+        }
+        return total;
+    }
+
+    private final java.util.Set<AEItemKey> queuedCraftingItems = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.ConcurrentLinkedQueue<Runnable> mainThreadTasks = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     public void queueCraftingRequest(@NotNull ItemStack stack, long amount, @NotNull String requesterName) {
-        queuedCraftingItems.add(stack.getItem());
+        AEItemKey key = AEItemKey.of(stack);
+        if (key != null) {
+            queuedCraftingItems.add(key);
+        }
         mainThreadTasks.add(() -> {
-            queuedCraftingItems.remove(stack.getItem());
+            if (key != null) {
+                queuedCraftingItems.remove(key);
+            }
             requestCrafting(stack, amount, requesterName);
         });
     }
@@ -522,8 +583,12 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
             AE2Colonies.LOGGER.info("requestCrafting blocked: online={}, autocraft={}, isEmpty={}", isTerminalOnline(), isAllowAutocraft(), stack.isEmpty());
             return;
         }
-        if (isCrafting(stack)) {
-            AE2Colonies.LOGGER.info("requestCrafting blocked: isCrafting() returned true for {}", stack);
+        if (isDirectCrafting(stack)) {
+            AE2Colonies.LOGGER.info("requestCrafting blocked: isDirectCrafting() returned true for {}", stack);
+            return;
+        }
+        if (craftingTracker.getActiveJobs().size() + pendingCalculations.size() >= com.ae2colonies.config.AE2ColoniesConfig.MAX_CONCURRENT_CRAFTING_JOBS.get()) {
+            AE2Colonies.LOGGER.info("requestCrafting blocked: max concurrent crafting jobs ({}) reached", com.ae2colonies.config.AE2ColoniesConfig.MAX_CONCURRENT_CRAFTING_JOBS.get());
             return;
         }
         IGrid grid = getGrid();
@@ -554,12 +619,15 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
     }
 
     public boolean canSynthesizeDOBlock(@NotNull ItemStack stack, int count) {
-        if (!isTerminalOnline() || !isAllowAutocraft() || stack.isEmpty()) {
+        if (!isTerminalOnline() || !isAllowAutocraft() || stack.isEmpty() || !com.ae2colonies.config.AE2ColoniesConfig.ENABLE_DO_BLOCK_SYNTHESIS.get()) {
             AE2Colonies.LOGGER.info("canSynthesizeDOBlock: rejected (online={}, autocraft={}, empty={})", isTerminalOnline(), isAllowAutocraft(), stack.isEmpty());
             return false;
         }
         if (!DomumOrnamentumHelper.isDOBlock(stack)) {
             return false; // Not a DO block — no logging needed, this is expected for most items
+        }
+        if (isCraftingFailedRecently(stack)) {
+            return false;
         }
         IGrid grid = getGrid();
         if (grid == null || level == null) {
@@ -578,21 +646,44 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         }
 
         int batches = (int) Math.ceil((double) count / cost.getYield());
+        boolean hasCpus = !grid.getCraftingService().getCpus().isEmpty();
         for (ItemStack ingredient : cost.getIngredients()) {
             int needed = batches * ingredient.getCount();
             int available = AE2IntegrationHelper.getAvailableCount(grid, ingredient, false);
             if (available < needed) {
-                // Also check if the missing amount can be crafted by AE2
-                int shortfall = needed - available;
-                if (!AE2IntegrationHelper.isCraftable(grid, ingredient)) {
-                    AE2Colonies.LOGGER.info("canSynthesizeDOBlock: rejected for {} — missing ingredient {} (need {}, have {}, not craftable)", stack, ingredient, needed, available);
+                if (isCraftingFailedRecently(ingredient)) {
+                    AE2Colonies.LOGGER.info("canSynthesizeDOBlock: rejected for {} — ingredient {} failed crafting recently", stack, ingredient);
                     return false;
                 }
-                AE2Colonies.LOGGER.debug("canSynthesizeDOBlock: ingredient {} can be crafted (need {}, have {}, will craft {})", ingredient, needed, available, shortfall);
+                int shortfall = needed - available;
+                boolean canObtain = isDirectCrafting(ingredient)
+                        || (hasCpus && (AE2IntegrationHelper.canCraft(grid, ingredient, shortfall)
+                                || delegationCoordinator.canDelegate(ingredient, shortfall)))
+                        || delegationCoordinator.canDelegateDirectIngredient(ingredient, shortfall);
+                if (!canObtain) {
+                    AE2Colonies.LOGGER.info("canSynthesizeDOBlock: rejected for {} — missing ingredient {} (need {}, have {}, cannot craft/delegate)", stack, ingredient, needed, available);
+                    return false;
+                }
+                AE2Colonies.LOGGER.debug("canSynthesizeDOBlock: ingredient {} can be crafted/delegated (need {}, have {}, will craft {})", ingredient, needed, available, shortfall);
             }
         }
         AE2Colonies.LOGGER.info("canSynthesizeDOBlock: APPROVED for {} x{}", stack, count);
         return true;
+    }
+
+    private void dropStackSafely(@NotNull ItemStack stack) {
+        if (stack.isEmpty() || level == null) {
+            return;
+        }
+        int maxSize = Math.min(stack.getMaxStackSize(), 64);
+        int remaining = stack.getCount();
+        while (remaining > 0) {
+            int chunk = Math.min(remaining, maxSize);
+            net.minecraft.world.entity.item.ItemEntity drop = new net.minecraft.world.entity.item.ItemEntity(
+                    level, worldPosition.getX() + 0.5, worldPosition.getY() + 1, worldPosition.getZ() + 0.5, stack.copyWithCount(chunk));
+            level.addFreshEntity(drop);
+            remaining -= chunk;
+        }
     }
 
     public boolean synthesizeDOBlock(@NotNull ItemStack stack, int count) {
@@ -610,17 +701,29 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         }
 
         int batches = (int) Math.ceil((double) count / cost.getYield());
+        int producedCount = batches * cost.getYield();
+        boolean hasCpus = !grid.getCraftingService().getCpus().isEmpty();
         
-        // First pass: check if we need to queue crafting for any missing ingredients
+        // First pass: check if we need to queue crafting or colony delegation for any missing ingredients
         boolean needsCrafting = false;
         for (ItemStack ingredient : cost.getIngredients()) {
             int needed = batches * ingredient.getCount();
             int available = AE2IntegrationHelper.getAvailableCount(grid, ingredient, false);
             if (available < needed) {
                 int shortfall = needed - available;
-                AE2Colonies.LOGGER.info("synthesizeDOBlock: queuing crafting for ingredient {} x{} (for {} x{})", 
-                        ingredient, shortfall, stack, count);
-                queueCraftingRequest(ingredient.copyWithCount(shortfall), shortfall, "DO Synthesis: " + stack.getHoverName().getString());
+                if (!isDirectCrafting(ingredient)) {
+                    String reqName = "DO Synthesis: " + stack.getHoverName().getString();
+                    if (hasCpus && AE2IntegrationHelper.isCraftable(grid, ingredient)) {
+                        AE2Colonies.LOGGER.info("synthesizeDOBlock: queuing AE2 crafting for ingredient {} x{} (for {} x{})", 
+                                ingredient, shortfall, stack, count);
+                        queueCraftingRequest(ingredient.copyWithCount(1), shortfall, reqName);
+                    } else if (delegationCoordinator.canDelegateDirectIngredient(ingredient, shortfall)) {
+                        AE2Colonies.LOGGER.info("synthesizeDOBlock: delegating direct ingredient {} x{} to colony (for {} x{})", 
+                                ingredient, shortfall, stack, count);
+                        ItemStack ingCopy = ingredient.copyWithCount(1);
+                        mainThreadTasks.add(() -> delegationCoordinator.startDirectIngredientDelegation(ingCopy, shortfall, reqName, tickCounter));
+                    }
+                }
                 needsCrafting = true;
             }
         }
@@ -637,7 +740,7 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         for (ItemStack ingredient : cost.getIngredients()) {
             int needed = batches * ingredient.getCount();
             ItemStack toExtract = ingredient.copyWithCount(needed);
-            ItemStack extracted = AE2IntegrationHelper.extractItem(grid, toExtract, getActionSource());
+            ItemStack extracted = AE2IntegrationHelper.extractItem(grid, toExtract, getActionSource(), false);
             if (extracted.getCount() < needed) {
                 success = false;
                 if (!extracted.isEmpty()) {
@@ -651,34 +754,33 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         if (!success) {
             for (ItemStack rollback : extractedIngredients) {
                 ItemStack remainder = AE2IntegrationHelper.insertItem(grid, rollback, getActionSource());
-                if (!remainder.isEmpty() && level != null) {
-                    net.minecraft.world.entity.item.ItemEntity drop = new net.minecraft.world.entity.item.ItemEntity(
-                            level, worldPosition.getX() + 0.5, worldPosition.getY() + 1, worldPosition.getZ() + 0.5, remainder);
-                    level.addFreshEntity(drop);
+                if (!remainder.isEmpty()) {
+                    dropStackSafely(remainder);
                 }
             }
             return false;
         }
 
-        double powerNeeded = 20.0 * count;
+        double powerNeeded = 20.0 * producedCount;
         double powerExtracted = grid.getEnergyService().extractAEPower(powerNeeded, Actionable.SIMULATE, PowerMultiplier.CONFIG);
         if (powerExtracted < powerNeeded) {
             // Not enough power — rollback ingredients
             for (ItemStack rollback : extractedIngredients) {
                 ItemStack remainder = AE2IntegrationHelper.insertItem(grid, rollback, getActionSource());
-                if (!remainder.isEmpty() && level != null) {
-                    net.minecraft.world.entity.item.ItemEntity drop = new net.minecraft.world.entity.item.ItemEntity(
-                            level, worldPosition.getX() + 0.5, worldPosition.getY() + 1, worldPosition.getZ() + 0.5, remainder);
-                    level.addFreshEntity(drop);
+                if (!remainder.isEmpty()) {
+                    dropStackSafely(remainder);
                 }
             }
             return false;
         }
         grid.getEnergyService().extractAEPower(powerNeeded, Actionable.MODULATE, PowerMultiplier.CONFIG);
 
-        ItemStack synthesized = DomumOrnamentumHelper.synthesizeDOBlock(stack, count);
-        AE2IntegrationHelper.insertItem(grid, synthesized, getActionSource());
-        AE2Colonies.LOGGER.info("Synthesized DO Block {} x{} into AE2 storage", stack, count);
+        ItemStack synthesized = DomumOrnamentumHelper.synthesizeDOBlock(stack, producedCount);
+        ItemStack remainder = AE2IntegrationHelper.insertItem(grid, synthesized, getActionSource());
+        if (!remainder.isEmpty()) {
+            dropStackSafely(remainder);
+        }
+        AE2Colonies.LOGGER.info("Synthesized DO Block {} x{} (requested {}) into AE2 storage", stack, producedCount, count);
         return true;
     }
 
@@ -691,6 +793,7 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         tag.putBoolean("AllowWithdraw", allowWithdraw);
         tag.putBoolean("AllowAutocraft", allowAutocraft);
         tag.putInt("Priority", priority);
+        tag.putBoolean("RedstoneDisabled", redstoneDisabled);
         tag.putInt("ColonyId", linkedColonyId);
         if (linkedWarehousePos != null) {
             tag.putInt("WhX", linkedWarehousePos.getX());
@@ -708,6 +811,7 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         if (tag.contains("AllowWithdraw")) allowWithdraw = tag.getBoolean("AllowWithdraw");
         if (tag.contains("AllowAutocraft")) allowAutocraft = tag.getBoolean("AllowAutocraft");
         if (tag.contains("Priority")) priority = tag.getInt("Priority");
+        if (tag.contains("RedstoneDisabled")) redstoneDisabled = tag.getBoolean("RedstoneDisabled");
         if (tag.contains("ColonyId")) linkedColonyId = tag.getInt("ColonyId");
         if (tag.contains("WhX")) {
             linkedWarehousePos = new BlockPos(tag.getInt("WhX"), tag.getInt("WhY"), tag.getInt("WhZ"));
@@ -755,7 +859,8 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         private void refreshCache() {
             if (level == null) return;
             long currentTick = level.getGameTime();
-            if (currentTick - lastCacheTick < 20) {
+            int cacheDuration = com.ae2colonies.config.AE2ColoniesConfig.ITEM_CACHE_DURATION_TICKS.get();
+            if (lastCacheTick >= 0 && currentTick - lastCacheTick < cacheDuration) {
                 return;
             }
             lastCacheTick = currentTick;
@@ -804,12 +909,16 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
             if (stack.isEmpty() || !isTerminalOnline() || !isAllowDeposit() || getGrid() == null) {
                 return stack;
             }
-            return AE2IntegrationHelper.insertItem(
+            ItemStack rem = AE2IntegrationHelper.insertItem(
                     getGrid(),
                     stack,
                     getActionSource(),
                     simulate ? Actionable.SIMULATE : Actionable.MODULATE
             );
+            if (!simulate && rem.getCount() < stack.getCount()) {
+                lastCacheTick = -1;
+            }
+            return rem;
         }
 
         @Override
@@ -827,7 +936,8 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
                 return ItemStack.EMPTY;
             }
 
-            ItemStack request = target.copyWithCount(amount);
+            int safeAmount = Math.min(amount, target.getMaxStackSize());
+            ItemStack request = target.copyWithCount(safeAmount);
 
             // 1. Try extract from AE2 storage
             ItemStack extracted = AE2IntegrationHelper.extractItem(
@@ -838,16 +948,27 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
             );
 
             if (!extracted.isEmpty()) {
+                if (!simulate) {
+                    lastCacheTick = -1;
+                }
                 return extracted;
             }
 
             // 2. Try DO Block synthesis on the fly if craftable
             if (isAllowAutocraft() && DomumOrnamentumHelper.isDOBlock(request)) {
-                if (canSynthesizeDOBlock(request, amount)) {
-                    if (!simulate) {
-                        synthesizeDOBlock(request, amount);
+                if (!simulate && canSynthesizeDOBlock(request, safeAmount)) {
+                    if (synthesizeDOBlock(request, safeAmount)) {
+                        ItemStack doExtracted = AE2IntegrationHelper.extractItem(
+                                getGrid(),
+                                request,
+                                getActionSource(),
+                                Actionable.MODULATE
+                        );
+                        if (!doExtracted.isEmpty()) {
+                            lastCacheTick = -1;
+                            return doExtracted;
+                        }
                     }
-                    return request.copyWithCount(amount);
                 }
             }
 
@@ -855,7 +976,7 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
             if (isAllowAutocraft() && !isCraftingFailedRecently(request)) {
                 if (AE2IntegrationHelper.isCraftable(getGrid(), request)) {
                     if (!simulate && !isCrafting(request)) {
-                        queueCraftingRequest(request, amount, "ItemHandler Request");
+                        queueCraftingRequest(request.copyWithCount(1), safeAmount, "ItemHandler Request");
                     }
                 }
             }
