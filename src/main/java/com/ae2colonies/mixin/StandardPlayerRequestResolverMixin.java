@@ -104,6 +104,10 @@ public abstract class StandardPlayerRequestResolverMixin {
 
         for (ItemStack candidate : candidates) {
             if (!candidate.isEmpty()) {
+                if (candidateTerminal.getDelegationCoordinator().isDelegating(candidate)
+                        || com.ae2colonies.subrequest.DelegatedCraftingCoordinator.canColonyHerderProvideIngredient(colony, candidate)) {
+                    return;
+                }
                 AE2Colonies.LOGGER.info("[PlayerRequest] Request {} for {} x{} assigned to player — checking AE2 failure reasons",
                         request.getId(), candidate, count);
                 ColonyNotificationHelper.checkAndNotifyCraftingFailure(candidateTerminal, candidate, count);

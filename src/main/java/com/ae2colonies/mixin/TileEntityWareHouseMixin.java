@@ -71,8 +71,6 @@ public abstract class TileEntityWareHouseMixin {
             IWareHouse warehouse = getWarehouse();
             if (warehouse != null) {
                 int totalAvailable = 0;
-                ColonyTerminalBlockEntity candidateTerminal = null;
-                int candidateNeeded = 0;
                 for (ColonyTerminalBlockEntity terminal : WarehouseMEBridge.getTerminalsForWarehouse(warehouse)) {
                     if (terminal.isTerminalOnline()) {
                         if (terminal.isAllowWithdraw()) {
@@ -115,36 +113,14 @@ public abstract class TileEntityWareHouseMixin {
                                             ItemStack candidate = itemKey.toStack(1);
                                             if (itemStackSelectionPredicate.test(candidate) && !terminal.isCraftingFailedRecently(candidate)) {
                                                 if (terminal.isCrafting(candidate)
-                                                        || AE2IntegrationHelper.canCraft(terminal.getGrid(), candidate, needed)
-                                                        || terminal.getDelegationCoordinator().canDelegate(candidate, needed)) {
+                                                        || (activeReq != null && (AE2IntegrationHelper.canCraft(terminal.getGrid(), candidate, needed)
+                                                                || terminal.getDelegationCoordinator().canDelegate(candidate, needed)))) {
                                                     cir.setReturnValue(true);
                                                     return;
                                                 }
                                             }
                                         }
                                     }
-                                }
-
-                                if (candidateTerminal == null) {
-                                    candidateTerminal = terminal;
-                                    candidateNeeded = needed;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (candidateTerminal != null) {
-                    com.minecolonies.api.colony.requestsystem.request.IRequest<? extends com.minecolonies.api.colony.requestsystem.requestable.IDeliverable> activeReq =
-                            com.ae2colonies.colony.WarehouseRequestContext.getCurrentRequest();
-                    if (activeReq != null) {
-                        com.minecolonies.api.colony.requestsystem.requestable.IDeliverable deliverable = activeReq.getRequest();
-                        if (deliverable instanceof com.minecolonies.api.colony.requestsystem.requestable.IConcreteDeliverable concrete) {
-                            for (ItemStack reqStack : concrete.getRequestedItems()) {
-                                if (!reqStack.isEmpty() && itemStackSelectionPredicate.test(reqStack)) {
-                                    ColonyNotificationHelper.checkAndNotifyCraftingFailure(
-                                            candidateTerminal, reqStack, candidateNeeded);
-                                    break;
                                 }
                             }
                         }
@@ -170,11 +146,10 @@ public abstract class TileEntityWareHouseMixin {
         if (!cir.getReturnValue()) {
             IWareHouse warehouse = getWarehouse();
             if (warehouse != null) {
-                com.ae2colonies.AE2Colonies.LOGGER.info("hasMatchingItemStack(Stack): checking AE2 for {} x{} (ignoreNBT={}, leftOver={})", itemStack, count, ignoreNBT, leftOver);
+                com.ae2colonies.AE2Colonies.LOGGER.debug("hasMatchingItemStack(Stack): checking AE2 for {} x{} (ignoreNBT={}, leftOver={})", itemStack, count, ignoreNBT, leftOver);
                 int target = count + leftOver;
                 int totalAvailable = 0;
-                ColonyTerminalBlockEntity candidateTerminal = null;
-                int candidateNeeded = 0;
+                boolean hasActiveRequest = com.ae2colonies.colony.WarehouseRequestContext.getCurrentRequest() != null;
 
                 for (ColonyTerminalBlockEntity terminal : WarehouseMEBridge.getTerminalsForWarehouse(warehouse)) {
                     if (terminal.isTerminalOnline()) {
@@ -189,32 +164,22 @@ public abstract class TileEntityWareHouseMixin {
                             int needed = target - totalAvailable;
                             if (needed > 0) {
                                 // DO block synthesis is independent of AE2 crafting — check first
-                                if (terminal.canSynthesizeDOBlock(itemStack, needed)) {
+                                if (hasActiveRequest && terminal.canSynthesizeDOBlock(itemStack, needed)) {
                                     cir.setReturnValue(true);
                                     return;
                                 }
                                 // AE2 pattern crafting — respect failed-craft cooldown
                                 if (!terminal.isCraftingFailedRecently(itemStack)) {
                                     if (terminal.isCrafting(itemStack)
-                                            || AE2IntegrationHelper.canCraft(terminal.getGrid(), itemStack, needed)
-                                            || terminal.getDelegationCoordinator().canDelegate(itemStack, needed)) {
+                                            || (hasActiveRequest && (AE2IntegrationHelper.canCraft(terminal.getGrid(), itemStack, needed)
+                                                    || terminal.getDelegationCoordinator().canDelegate(itemStack, needed)))) {
                                         cir.setReturnValue(true);
                                         return;
                                     }
                                 }
-                                if (candidateTerminal == null) {
-                                    candidateTerminal = terminal;
-                                    candidateNeeded = needed;
-                                }
                             }
                         }
                     }
-                }
-
-                // If no terminal could fulfill or craft the item, notify colony players
-                if (candidateTerminal != null) {
-                    ColonyNotificationHelper.checkAndNotifyCraftingFailure(
-                            candidateTerminal, itemStack, candidateNeeded);
                 }
             }
         }
@@ -247,6 +212,7 @@ public abstract class TileEntityWareHouseMixin {
 
         com.minecolonies.api.colony.requestsystem.request.IRequest<? extends com.minecolonies.api.colony.requestsystem.requestable.IDeliverable> activeReq =
                 com.ae2colonies.colony.WarehouseRequestContext.getCurrentRequest();
+        boolean inAttemptResolve = com.ae2colonies.colony.WarehouseRequestContext.isInAttemptResolve();
         int requestedCount = activeReq != null ? activeReq.getRequest().getCount() : Integer.MAX_VALUE;
 
         if (totalFound >= requestedCount) {
@@ -290,7 +256,9 @@ public abstract class TileEntityWareHouseMixin {
                         }
                         if (com.ae2colonies.domum.DomumOrnamentumHelper.isDOBlock(reqStack)) {
                             if (terminal.canSynthesizeDOBlock(reqStack, needed)) {
-                                terminal.synthesizeDOBlock(reqStack, needed);
+                                if (!inAttemptResolve) {
+                                    terminal.synthesizeDOBlock(reqStack, needed);
+                                }
                                 craftStack = reqStack.copyWithCount(1);
                                 craftCount = needed;
                                 break;
@@ -299,7 +267,9 @@ public abstract class TileEntityWareHouseMixin {
                             if (terminal.isCrafting(reqStack)
                                     || AE2IntegrationHelper.canCraft(terminal.getGrid(), reqStack, needed)
                                     || terminal.getDelegationCoordinator().canDelegate(reqStack, needed)) {
-                                terminal.queueCraftingRequest(reqStack.copyWithCount(1), needed, "Colony Request");
+                                if (!inAttemptResolve) {
+                                    terminal.queueCraftingRequest(reqStack.copyWithCount(1), needed, "Colony Request");
+                                }
                                 craftStack = reqStack.copyWithCount(1);
                                 craftCount = needed;
                                 break;
@@ -315,7 +285,9 @@ public abstract class TileEntityWareHouseMixin {
                                 if (terminal.isCrafting(candidate)
                                         || AE2IntegrationHelper.canCraft(terminal.getGrid(), candidate, needed)
                                         || terminal.getDelegationCoordinator().canDelegate(candidate, needed)) {
-                                    terminal.queueCraftingRequest(candidate, needed, "Colony Request");
+                                    if (!inAttemptResolve) {
+                                        terminal.queueCraftingRequest(candidate, needed, "Colony Request");
+                                    }
                                     craftStack = candidate;
                                     craftCount = needed;
                                     break;

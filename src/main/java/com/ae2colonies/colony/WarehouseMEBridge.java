@@ -287,4 +287,30 @@ public class WarehouseMEBridge {
         }
         return null;
     }
+
+    @NotNull
+    public static List<ColonyTerminalBlockEntity> getTerminalsForWarehouseItemHandler(
+            @Nullable net.neoforged.neoforge.items.IItemHandler handler
+    ) {
+        if (shuttingDown || handler == null) {
+            return Collections.emptyList();
+        }
+        for (CopyOnWriteArrayList<ColonyTerminalBlockEntity> list : WAREHOUSE_TERMINALS.values()) {
+            for (ColonyTerminalBlockEntity terminal : list) {
+                if (terminal != null && !terminal.isRemoved() && terminal.getLevel() != null) {
+                    IWareHouse wh = getWarehouseForTerminal(terminal);
+                    if (wh != null) {
+                        try {
+                            if (wh.getItemHandlerCap() == handler) {
+                                return getTerminalsForWarehouse(wh);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    break; // All terminals in this list share the same warehouse
+                }
+            }
+        }
+        return Collections.emptyList();
+    }
 }

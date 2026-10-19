@@ -671,6 +671,35 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
         return true;
     }
 
+    public boolean canSynthesizeDOBlockWithoutDelegation(@NotNull ItemStack stack, int count) {
+        if (!canSynthesizeDOBlock(stack, count)) {
+            return false;
+        }
+        IGrid grid = getGrid();
+        if (grid == null || level == null) {
+            return false;
+        }
+        DomumOrnamentumHelper.DOMaterialCost cost = DomumOrnamentumHelper.getMaterialCost(level, stack);
+        if (cost == null) {
+            return false;
+        }
+        int batches = (int) Math.ceil((double) count / cost.getYield());
+        boolean hasCpus = !grid.getCraftingService().getCpus().isEmpty();
+        for (ItemStack ingredient : cost.getIngredients()) {
+            int needed = batches * ingredient.getCount();
+            int available = AE2IntegrationHelper.getAvailableCount(grid, ingredient, false);
+            if (available < needed) {
+                int shortfall = needed - available;
+                boolean canObtainDirectly = ( isDirectCrafting(ingredient) && !delegationCoordinator.isDelegating(ingredient) )
+                        || (hasCpus && AE2IntegrationHelper.canCraft(grid, ingredient, shortfall));
+                if (!canObtainDirectly) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private void dropStackSafely(@NotNull ItemStack stack) {
         if (stack.isEmpty() || level == null) {
             return;
@@ -713,7 +742,8 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
                 int shortfall = needed - available;
                 if (!isDirectCrafting(ingredient)) {
                     String reqName = "DO Synthesis: " + stack.getHoverName().getString();
-                    if (hasCpus && AE2IntegrationHelper.isCraftable(grid, ingredient)) {
+                    if (hasCpus && (AE2IntegrationHelper.canCraft(grid, ingredient, shortfall)
+                            || delegationCoordinator.canDelegate(ingredient, shortfall))) {
                         AE2Colonies.LOGGER.info("synthesizeDOBlock: queuing AE2 crafting for ingredient {} x{} (for {} x{})", 
                                 ingredient, shortfall, stack, count);
                         queueCraftingRequest(ingredient.copyWithCount(1), shortfall, reqName);

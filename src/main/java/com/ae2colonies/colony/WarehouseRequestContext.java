@@ -38,7 +38,22 @@ public class WarehouseRequestContext {
         }
     }
 
+    private static final ThreadLocal<Boolean> IN_ATTEMPT_RESOLVE = ThreadLocal.withInitial(() -> false);
+
+    public static boolean isInAttemptResolve() {
+        return Boolean.TRUE.equals(IN_ATTEMPT_RESOLVE.get());
+    }
+
+    public static void setInAttemptResolve(boolean inAttemptResolve) {
+        if (inAttemptResolve) {
+            IN_ATTEMPT_RESOLVE.set(true);
+        } else {
+            IN_ATTEMPT_RESOLVE.remove();
+        }
+    }
+
     public static void clear() {
         CURRENT_REQUEST.remove();
+        IN_ATTEMPT_RESOLVE.remove();
     }
 }

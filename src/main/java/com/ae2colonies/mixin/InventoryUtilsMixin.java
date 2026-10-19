@@ -49,9 +49,7 @@ public abstract class InventoryUtilsMixin {
 
             boolean matchNBT = !stack.ignoreNBT();
             int total = current;
-
-            ColonyTerminalBlockEntity candidateTerminal = null;
-            int candidateNeeded = 0;
+            boolean hasActiveRequest = com.ae2colonies.colony.WarehouseRequestContext.getCurrentRequest() != null;
 
             for (ColonyTerminalBlockEntity terminal : terminals) {
                 if (!terminal.isTerminalOnline()) {
@@ -73,26 +71,17 @@ public abstract class InventoryUtilsMixin {
                 if (terminal.isAllowAutocraft() && !terminal.isCraftingFailedRecently(is)) {
                     int needed = count - total;
                     if (needed > 0) {
-                        if (terminal.canSynthesizeDOBlock(is, needed)
-                                || terminal.isCrafting(is)
-                                || AE2IntegrationHelper.canCraft(terminal.getGrid(), is, needed)
-                                || terminal.getDelegationCoordinator().canDelegate(is, needed)) {
+                        if (terminal.isCrafting(is)
+                                || (hasActiveRequest && (terminal.canSynthesizeDOBlock(is, needed)
+                                        || AE2IntegrationHelper.canCraft(terminal.getGrid(), is, needed)
+                                        || terminal.getDelegationCoordinator().canDelegate(is, needed)))) {
                             total += needed;
                             AE2Colonies.LOGGER.debug("InventoryUtilsMixin(Storage): AE2 can craft {} (total now {})", is, total);
                             cir.setReturnValue(total);
                             return;
                         }
-                        if (candidateTerminal == null) {
-                            candidateTerminal = terminal;
-                            candidateNeeded = needed;
-                        }
                     }
                 }
-            }
-
-            if (candidateTerminal != null && total < count) {
-                com.ae2colonies.colony.ColonyNotificationHelper.checkAndNotifyCraftingFailure(
-                        candidateTerminal, is, candidateNeeded);
             }
 
             if (total > current) {
@@ -178,8 +167,8 @@ public abstract class InventoryUtilsMixin {
                                         continue;
                                     }
                                     if (terminal.isCrafting(candidate)
-                                            || AE2IntegrationHelper.canCraft(terminal.getGrid(), candidate, needed)
-                                            || terminal.getDelegationCoordinator().canDelegate(candidate, needed)) {
+                                            || (activeReq != null && (AE2IntegrationHelper.canCraft(terminal.getGrid(), candidate, needed)
+                                                    || terminal.getDelegationCoordinator().canDelegate(candidate, needed)))) {
                                         total += needed;
                                         AE2Colonies.LOGGER.debug("InventoryUtilsMixin(Predicate): AE2 can craft {} (total now {})", candidate, total);
                                         cir.setReturnValue(total);
@@ -272,6 +261,43 @@ public abstract class InventoryUtilsMixin {
             if (transferredAny) {
                 cir.setReturnValue(true);
             }
+        }
+    }
+
+    @Inject(
+            method = "addItemStackToItemHandlerWithResult(Lnet/neoforged/neoforge/items/IItemHandler;Lnet/minecraft/world/item/ItemStack;)Lnet/minecraft/world/item/ItemStack;",
+            at = @At("HEAD"),
+            cancellable = true
+    )
+    private static void onAddItemStackToItemHandlerWithResult(
+            net.neoforged.neoforge.items.IItemHandler handler,
+            ItemStack itemStack,
+            CallbackInfoReturnable<ItemStack> cir
+    ) {
+        if (handler == null || itemStack == null || itemStack.isEmpty()) {
+            return;
+        }
+        List<ColonyTerminalBlockEntity> terminals = WarehouseMEBridge.getTerminalsForWarehouseItemHandler(handler);
+        if (terminals.isEmpty()) {
+            return;
+        }
+        ItemStack remaining = itemStack.copy();
+        for (ColonyTerminalBlockEntity terminal : terminals) {
+            if (terminal.isTerminalOnline() && terminal.isAllowDeposit()) {
+                remaining = AE2IntegrationHelper.insertItem(
+                        terminal.getGrid(),
+                        remaining,
+                        terminal.getActionSource()
+                );
+                if (remaining.isEmpty()) {
+                    AE2Colonies.LOGGER.debug("Inserted delivered item {} directly into AE2 ME storage via Warehouse handler", itemStack);
+                    cir.setReturnValue(ItemStack.EMPTY);
+                    return;
+                }
+            }
+        }
+        if (remaining.getCount() < itemStack.getCount()) {
+            itemStack.setCount(remaining.getCount());
         }
     }
 }

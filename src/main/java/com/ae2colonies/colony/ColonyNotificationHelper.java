@@ -223,8 +223,13 @@ public class ColonyNotificationHelper {
 
         var patterns = craftingService.getCraftingFor(key);
         if (patterns.isEmpty()) {
-            // No pattern in AE2: check if it has a recipe
-            if (hasCraftingRecipe(terminal.getLevel(), stack.getItem())) {
+            IWareHouse wh = WarehouseMEBridge.getWarehouseForTerminal(terminal);
+            IColony colony = wh != null ? wh.getColony() : null;
+            boolean isColonyRecipe = colony != null
+                    && com.ae2colonies.subrequest.DelegatedCraftingCoordinator.hasColonyBuildingRecipe(colony, stack);
+
+            // No pattern in AE2: check if it has a standard recipe (and is not a colony-handled recipe)
+            if (!isColonyRecipe && hasCraftingRecipe(terminal.getLevel(), stack.getItem())) {
                 sendColonyNotification(
                         terminal,
                         stack.getItem(),

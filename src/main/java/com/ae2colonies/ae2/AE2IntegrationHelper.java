@@ -306,6 +306,16 @@ public class AE2IntegrationHelper {
 
     @NotNull
     public static List<ItemStack> findMissingIngredients(@Nullable IGrid grid, @NotNull ItemStack stack, long amountNeeded) {
+        return findMissingIngredients(grid, stack, amountNeeded, null);
+    }
+
+    @NotNull
+    public static List<ItemStack> findMissingIngredients(
+            @Nullable IGrid grid,
+            @NotNull ItemStack stack,
+            long amountNeeded,
+            @Nullable Predicate<ItemStack> canColonyProvide
+    ) {
         if (grid == null || stack.isEmpty() || amountNeeded <= 0) {
             return Collections.emptyList();
         }
@@ -338,6 +348,7 @@ public class AE2IntegrationHelper {
         Map<AEKey, Long> simulatedUsage = new HashMap<>();
         List<ItemStack> bestMissing = null;
         int bestTotalMissingCount = Integer.MAX_VALUE;
+        boolean bestAllColonyProvidable = false;
 
         for (var pattern : patterns) {
             List<ItemStack> missing = new ArrayList<>();
@@ -345,17 +356,24 @@ public class AE2IntegrationHelper {
             visited.add(key);
             simulatedUsage.clear();
 
-            collectMissingIngredients(grid, storage, craftingService, pattern, amountNeeded, 0, visited, simulatedUsage, missing);
+            collectMissingIngredients(grid, storage, craftingService, pattern, amountNeeded, 0, visited, simulatedUsage, missing, canColonyProvide);
             if (missing.isEmpty()) {
                 return Collections.emptyList();
             }
             int totalMissingCount = 0;
+            boolean allColonyProvidable = canColonyProvide != null;
             for (ItemStack s : missing) {
                 totalMissingCount += s.getCount();
+                if (allColonyProvidable && !canColonyProvide.test(s)) {
+                    allColonyProvidable = false;
+                }
             }
-            if (bestMissing == null || totalMissingCount < bestTotalMissingCount) {
+            if (bestMissing == null
+                    || (allColonyProvidable && !bestAllColonyProvidable)
+                    || (allColonyProvidable == bestAllColonyProvidable && totalMissingCount < bestTotalMissingCount)) {
                 bestMissing = missing;
                 bestTotalMissingCount = totalMissingCount;
+                bestAllColonyProvidable = allColonyProvidable;
             }
         }
 
@@ -371,7 +389,8 @@ public class AE2IntegrationHelper {
             int depth,
             Set<AEKey> visited,
             Map<AEKey, Long> simulatedUsage,
-            List<ItemStack> missingAccumulator
+            List<ItemStack> missingAccumulator,
+            @Nullable Predicate<ItemStack> canColonyProvide
     ) {
         if (pattern == null || amountNeeded <= 0 || depth > getMaxCraftDepth()) {
             return;
@@ -447,12 +466,31 @@ public class AE2IntegrationHelper {
                             break;
                         }
                     }
-                    if (!subCrafted && !subPatterns.isEmpty()) {
+                    if (!subCrafted) {
+                        Map<AEKey, Long> subSnapshot = new HashMap<>(simulatedUsage);
                         if (maxAvailable > 0) {
-                            simulatedUsage.put(bestPossibleKey, simulatedUsage.getOrDefault(bestPossibleKey, 0L) + maxAvailable);
+                            subSnapshot.put(bestPossibleKey, simulatedUsage.getOrDefault(bestPossibleKey, 0L) + maxAvailable);
                         }
-                        collectMissingIngredients(grid, storage, craftingService, subPatterns.iterator().next(), remainingShortfall, depth + 1, visited, simulatedUsage, missingAccumulator);
-                        subCrafted = true;
+                        List<ItemStack> subMissing = new ArrayList<>();
+                        collectMissingIngredients(grid, storage, craftingService, subPatterns.iterator().next(), remainingShortfall, depth + 1, visited, subSnapshot, subMissing, canColonyProvide);
+
+                        boolean preferIntermediateFromColony = false;
+                        if (canColonyProvide != null && !subMissing.isEmpty()) {
+                            boolean subProvidable = subMissing.stream().allMatch(canColonyProvide);
+                            if (!subProvidable) {
+                                int checkCount = (int) Math.min(remainingShortfall, bestPossibleKey.getItem().getDefaultMaxStackSize());
+                                if (canColonyProvide.test(bestPossibleKey.toStack(Math.max(1, checkCount)))) {
+                                    preferIntermediateFromColony = true;
+                                }
+                            }
+                        }
+
+                        if (!preferIntermediateFromColony) {
+                            simulatedUsage.clear();
+                            simulatedUsage.putAll(subSnapshot);
+                            missingAccumulator.addAll(subMissing);
+                            subCrafted = true;
+                        }
                     }
                     visited.remove(bestPossibleKey);
                 }
