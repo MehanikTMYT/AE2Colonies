@@ -31,6 +31,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import com.minecolonies.api.util.ValueIOUtils;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.MenuProvider;
@@ -816,9 +819,16 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
 
     // --- NBT Serialization ---
 
+    // PORT(26.1): ValueIO. The 1.21.1 CompoundTag layout is kept (same keys) and bridged with MineColonies' ValueIOUtils.
     @Override
-    public void saveAdditional(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
-        super.saveAdditional(tag, provider);
+    public void saveAdditional(@NotNull ValueOutput output) {
+        super.saveAdditional(output);
+        CompoundTag tag = new CompoundTag();
+        saveLegacy(tag, ValueIOUtils.registries(level));
+        ValueIOUtils.writeAsTag(output, tag);
+    }
+
+    private void saveLegacy(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
         tag.putBoolean("AllowDeposit", allowDeposit);
         tag.putBoolean("AllowWithdraw", allowWithdraw);
         tag.putBoolean("AllowAutocraft", allowAutocraft);
@@ -835,16 +845,20 @@ public class ColonyTerminalBlockEntity extends AENetworkedBlockEntity
     }
 
     @Override
-    public void loadTag(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
-        super.loadTag(tag, provider);
-        if (tag.contains("AllowDeposit")) allowDeposit = tag.getBoolean("AllowDeposit");
-        if (tag.contains("AllowWithdraw")) allowWithdraw = tag.getBoolean("AllowWithdraw");
-        if (tag.contains("AllowAutocraft")) allowAutocraft = tag.getBoolean("AllowAutocraft");
-        if (tag.contains("Priority")) priority = tag.getInt("Priority");
-        if (tag.contains("RedstoneDisabled")) redstoneDisabled = tag.getBoolean("RedstoneDisabled");
-        if (tag.contains("ColonyId")) linkedColonyId = tag.getInt("ColonyId");
+    public void loadTag(@NotNull ValueInput input) {
+        super.loadTag(input);
+        loadLegacy(ValueIOUtils.readAsTag(input), input.lookup());
+    }
+
+    private void loadLegacy(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
+        if (tag.contains("AllowDeposit")) allowDeposit = tag.getBooleanOr("AllowDeposit", false);
+        if (tag.contains("AllowWithdraw")) allowWithdraw = tag.getBooleanOr("AllowWithdraw", false);
+        if (tag.contains("AllowAutocraft")) allowAutocraft = tag.getBooleanOr("AllowAutocraft", false);
+        if (tag.contains("Priority")) priority = tag.getIntOr("Priority", 0);
+        if (tag.contains("RedstoneDisabled")) redstoneDisabled = tag.getBooleanOr("RedstoneDisabled", false);
+        if (tag.contains("ColonyId")) linkedColonyId = tag.getIntOr("ColonyId", 0);
         if (tag.contains("WhX")) {
-            linkedWarehousePos = new BlockPos(tag.getInt("WhX"), tag.getInt("WhY"), tag.getInt("WhZ"));
+            linkedWarehousePos = new BlockPos(tag.getIntOr("WhX", 0), tag.getIntOr("WhY", 0), tag.getIntOr("WhZ", 0));
         }
         try {
             craftingTracker.readFromNBT(tag, provider, this);

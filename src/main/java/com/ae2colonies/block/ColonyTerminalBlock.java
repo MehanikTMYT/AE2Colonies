@@ -20,7 +20,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
-import net.minecraft.world.level.block.state.properties.DirectionProperty;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.redstone.Orientation;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,11 +30,11 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 
 public class ColonyTerminalBlock extends AEBaseEntityBlock<ColonyTerminalBlockEntity> implements IOrientableBlock {
 
-    public static final DirectionProperty FACING = BlockStateProperties.HORIZONTAL_FACING;
+    public static final EnumProperty<Direction> FACING = BlockStateProperties.HORIZONTAL_FACING;
     public static final BooleanProperty ONLINE = BooleanProperty.create("online");
 
-    public ColonyTerminalBlock() {
-        super(metalProps().strength(2.2f, 11.0f));
+    public ColonyTerminalBlock(Properties p) {
+        super(metalProps(p).strength(2.2f, 11.0f));
         setBlockEntity(ColonyTerminalBlockEntity.class, null, null, null);
         registerDefaultState(getStateDefinition().any()
                 .setValue(FACING, Direction.NORTH)
@@ -90,7 +91,7 @@ public class ColonyTerminalBlock extends AEBaseEntityBlock<ColonyTerminalBlockEn
                 player.openMenu(terminal, pos);
             }
         }
-        return InteractionResult.sidedSuccess(level.isClientSide());
+        return InteractionResult.SUCCESS;
     }
 
     @Override
@@ -106,8 +107,8 @@ public class ColonyTerminalBlock extends AEBaseEntityBlock<ColonyTerminalBlockEn
     }
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
-        super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+    protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighborBlock, @Nullable Orientation orientation, boolean movedByPiston) {
+        super.neighborChanged(state, level, pos, neighborBlock, orientation, movedByPiston);
         if (!level.isClientSide()) {
             BlockEntity be = level.getBlockEntity(pos);
             if (be instanceof ColonyTerminalBlockEntity terminal) {
@@ -116,16 +117,5 @@ public class ColonyTerminalBlock extends AEBaseEntityBlock<ColonyTerminalBlockEn
         }
     }
 
-    @Override
-    public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean isMoving) {
-        if (!state.is(newState.getBlock())) {
-            if (!level.isClientSide()) {
-                BlockEntity be = level.getBlockEntity(pos);
-                if (be instanceof ColonyTerminalBlockEntity terminal) {
-                    WarehouseMEBridge.unregisterTerminal(terminal);
-                }
-            }
-        }
-        super.onRemove(state, level, pos, newState, isMoving);
-    }
+    // PORT(26.1): Block#onRemove is gone; ColonyTerminalBlockEntity#setRemoved unregisters the terminal.
 }

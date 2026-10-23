@@ -100,12 +100,13 @@ public class ColonyCraftingTracker {
         public CompoundTag writeToNBT(HolderLookup.Provider provider) {
             CompoundTag tag = new CompoundTag();
             if (link != null) {
-                CompoundTag linkTag = new CompoundTag();
-                link.writeToNBT(linkTag);
-                tag.put("Link", linkTag);
+                // PORT(26.1): CraftingLink persists through ValueIO; keep it as the same nested "Link" compound
+                var linkOut = net.minecraft.world.level.storage.TagValueOutput.createWithContext(net.minecraft.util.ProblemReporter.DISCARDING, provider);
+                link.writeToNBT(linkOut);
+                tag.put("Link", linkOut.buildResult());
             }
             tag.putString("Token", tokenString);
-            tag.put("Stack", stack.save(provider));
+            if (!stack.isEmpty()) tag.put("Stack", ItemStack.CODEC.encodeStart(provider.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), stack).getOrThrow());
             tag.putLong("Requested", amountRequested);
             tag.putLong("Crafted", amountCrafted);
             tag.putString("Requester", requesterName);
@@ -117,18 +118,18 @@ public class ColonyCraftingTracker {
 
         public static CraftingJobInfo readFromNBT(CompoundTag tag, HolderLookup.Provider provider, appeng.api.networking.crafting.ICraftingRequester requester) {
             ICraftingLink link = null;
-            if (tag.contains("Link", Tag.TAG_COMPOUND)) {
-                link = new CraftingLink(tag.getCompound("Link"), requester);
+            if (tag.contains("Link")) {
+                link = new CraftingLink(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, provider, tag.getCompoundOrEmpty("Link")), requester);
             }
-            String token = tag.getString("Token");
-            ItemStack stack = ItemStack.parseOptional(provider, tag.getCompound("Stack"));
-            long requested = tag.getLong("Requested");
-            long crafted = tag.getLong("Crafted");
-            String reqName = tag.getString("Requester");
+            String token = tag.getStringOr("Token", "");
+            ItemStack stack = tag.get("Stack") == null ? ItemStack.EMPTY : ItemStack.OPTIONAL_CODEC.parse(provider.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), tag.get("Stack")).result().orElse(ItemStack.EMPTY);
+            long requested = tag.getLongOr("Requested", 0L);
+            long crafted = tag.getLongOr("Crafted", 0L);
+            String reqName = tag.getStringOr("Requester", "");
             CraftingJobInfo info = new CraftingJobInfo(link, token, stack, requested, reqName);
             info.amountCrafted = crafted;
-            info.finished = tag.getBoolean("Finished");
-            info.canceled = tag.getBoolean("Canceled");
+            info.finished = tag.getBooleanOr("Finished", false);
+            info.canceled = tag.getBooleanOr("Canceled", false);
             return info;
         }
     }
@@ -252,10 +253,10 @@ public class ColonyCraftingTracker {
     public void readFromNBT(CompoundTag tag, HolderLookup.Provider provider, appeng.api.networking.crafting.ICraftingRequester requester) {
         jobsByLinkId.clear();
         jobsByToken.clear();
-        if (tag.contains("ColonyCraftingJobs", Tag.TAG_LIST)) {
-            ListTag list = tag.getList("ColonyCraftingJobs", Tag.TAG_COMPOUND);
+        if (tag.contains("ColonyCraftingJobs")) {
+            ListTag list = tag.getListOrEmpty("ColonyCraftingJobs");
             for (int i = 0; i < list.size(); i++) {
-                CraftingJobInfo info = CraftingJobInfo.readFromNBT(list.getCompound(i), provider, requester);
+                CraftingJobInfo info = CraftingJobInfo.readFromNBT(list.getCompoundOrEmpty(i), provider, requester);
                 if (!info.isFinished() && !info.isCanceled()) {
                     if (info.getLink() != null) {
                         jobsByLinkId.put(info.getLink().getCraftingID(), info);

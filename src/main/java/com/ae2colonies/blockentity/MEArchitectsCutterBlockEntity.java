@@ -20,6 +20,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import com.minecolonies.api.util.ValueIOUtils;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
@@ -255,7 +258,8 @@ public class MEArchitectsCutterBlockEntity extends AENetworkedBlockEntity
 
         for (Direction dir : Direction.values()) {
             BlockPos neighborPos = worldPosition.relative(dir);
-            IItemHandler neighborHandler = level.getCapability(Capabilities.ItemHandler.BLOCK, neighborPos, dir.getOpposite());
+            var neighborResource = level.getCapability(Capabilities.Item.BLOCK, neighborPos, dir.getOpposite());
+            IItemHandler neighborHandler = neighborResource == null ? null : IItemHandler.of(neighborResource);
             if (neighborHandler != null) {
                 ItemStack remaining = ItemHandlerHelper.insertItem(neighborHandler, out, false);
                 if (remaining.getCount() != out.getCount()) {
@@ -326,9 +330,16 @@ public class MEArchitectsCutterBlockEntity extends AENetworkedBlockEntity
         };
     }
 
+    // PORT(26.1): ValueIO. The 1.21.1 CompoundTag layout is kept (same keys) and bridged with MineColonies' ValueIOUtils.
     @Override
-    public void saveAdditional(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
-        super.saveAdditional(tag, provider);
+    public void saveAdditional(@NotNull ValueOutput output) {
+        super.saveAdditional(output);
+        CompoundTag tag = new CompoundTag();
+        saveLegacy(tag, ValueIOUtils.registries(level));
+        ValueIOUtils.writeAsTag(output, tag);
+    }
+
+    private void saveLegacy(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
         tag.putInt("Progress", progress);
 
         ListTag list = new ListTag();
@@ -348,17 +359,21 @@ public class MEArchitectsCutterBlockEntity extends AENetworkedBlockEntity
     }
 
     @Override
-    public void loadTag(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
-        super.loadTag(tag, provider);
+    public void loadTag(@NotNull ValueInput input) {
+        super.loadTag(input);
+        loadLegacy(ValueIOUtils.readAsTag(input), input.lookup());
+    }
+
+    private void loadLegacy(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
         if (tag.contains("Progress")) {
-            progress = tag.getInt("Progress");
+            progress = tag.getIntOr("Progress", 0);
         }
 
-        if (tag.contains("Inventory", Tag.TAG_LIST)) {
-            ListTag list = tag.getList("Inventory", Tag.TAG_COMPOUND);
+        if (tag.contains("Inventory")) {
+            ListTag list = tag.getListOrEmpty("Inventory");
             for (int i = 0; i < list.size(); i++) {
-                CompoundTag itemTag = list.getCompound(i);
-                int slot = itemTag.getByte("Slot");
+                CompoundTag itemTag = list.getCompoundOrEmpty(i);
+                int slot = itemTag.getByteOr("Slot", (byte) 0);
                 if (slot >= 0 && slot < inventory.getSlots()) {
                     ItemStack stack = ItemStack.OPTIONAL_CODEC.parse(
                             provider.createSerializationContext(NbtOps.INSTANCE), itemTag.get("Item")
@@ -379,4 +394,14 @@ public class MEArchitectsCutterBlockEntity extends AENetworkedBlockEntity
     public AbstractContainerMenu createMenu(int containerId, Inventory playerInventory, Player player) {
         return new MEArchitectsCutterMenu(containerId, playerInventory, this);
     }
+
+    // PORT(26.1): was MEArchitectsCutterBlock#onRemove (block broken or replaced by another block).
+    @Override
+    public void preRemoveSideEffects(BlockPos pos, net.minecraft.world.level.block.state.BlockState state) {
+        if (level != null && !level.isClientSide()) {
+            dropInventoryContents(level, pos);
+        }
+        super.preRemoveSideEffects(pos, state);
+    }
+
 }

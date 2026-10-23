@@ -7,18 +7,10 @@
     "IFI"
   ],
   "key": {
-    "I": {
-      "item": "minecraft:iron_ingot"
-    },
-    "F": {
-      "item": "ae2:fluix_crystal"
-    },
-    "R": {
-      "item": "minecolonies:blockminecoloniesrack"
-    },
-    "T": {
-      "item": "ae2:terminal"
-    }
+    "I": "minecraft:iron_ingot",
+    "F": "ae2:fluix_crystal",
+    "R": "minecolonies:blockminecoloniesrack",
+    "T": "ae2:terminal"
   },
   "result": {
     "count": 1,

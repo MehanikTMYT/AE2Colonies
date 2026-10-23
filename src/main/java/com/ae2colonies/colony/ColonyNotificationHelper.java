@@ -77,11 +77,15 @@ public class ColonyNotificationHelper {
                 if (CRAFTABLE_ITEMS == null) {
                     Set<Item> set = new HashSet<>();
                     try {
-                        for (RecipeHolder<?> holder : level.getRecipeManager().getRecipes()) {
+                        // PORT(26.1): server-side recipes only; results come from the recipe displays
+                            var context = net.minecraft.world.item.crafting.display.SlotDisplayContext.fromLevel(level);
+                            for (RecipeHolder<?> holder : ((net.minecraft.server.level.ServerLevel) level).recipeAccess().getRecipes()) {
                             try {
-                                ItemStack result = holder.value().getResultItem(level.registryAccess());
+                                for (var display : holder.value().display()) {
+                                ItemStack result = display.result().resolveForFirstStack(context);
                                 if (!result.isEmpty()) {
                                     set.add(result.getItem());
+                                }
                                 }
                             } catch (Exception ignored) {
                             }

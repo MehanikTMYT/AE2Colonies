@@ -9,14 +9,15 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 public class ModBlocks {
-    public static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(Registries.BLOCK, AE2Colonies.MOD_ID);
+    // PORT(26.1): Blocks register so that block properties carry their id (setId)
+    public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(AE2Colonies.MOD_ID);
 
-    public static final DeferredHolder<Block, ColonyTerminalBlock> COLONY_TERMINAL = BLOCKS.register(
+    public static final DeferredHolder<Block, ColonyTerminalBlock> COLONY_TERMINAL = BLOCKS.registerBlock(
             "colony_terminal",
             ColonyTerminalBlock::new
     );
 
-    public static final DeferredHolder<Block, com.ae2colonies.block.MEArchitectsCutterBlock> ME_ARCHITECTS_CUTTER = BLOCKS.register(
+    public static final DeferredHolder<Block, com.ae2colonies.block.MEArchitectsCutterBlock> ME_ARCHITECTS_CUTTER = BLOCKS.registerBlock(
             "me_architects_cutter",
             com.ae2colonies.block.MEArchitectsCutterBlock::new
     );

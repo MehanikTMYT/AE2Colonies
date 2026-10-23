@@ -5,7 +5,7 @@ import com.ae2colonies.blockentity.ColonyTerminalBlockEntity;
 import com.ae2colonies.blockentity.MEArchitectsCutterBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 
 public class JadeCompat {
     

@@ -33,14 +33,15 @@ public class AE2Colonies {
 
         modEventBus.addListener(net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent.class, event -> {
             event.registerBlockEntity(
-                    net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
+                    net.neoforged.neoforge.capabilities.Capabilities.Item.BLOCK,
                     ModBlockEntities.COLONY_TERMINAL.get(),
-                    (be, side) -> be.getItemHandler(side)
+                    // PORT(26.1): transactional item capability over the old IItemHandler view
+                    (be, side) -> new com.ae2colonies.util.DeferredItemHandlerResource(be.getItemHandler(side))
             );
             event.registerBlockEntity(
-                    net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
+                    net.neoforged.neoforge.capabilities.Capabilities.Item.BLOCK,
                     ModBlockEntities.ME_ARCHITECTS_CUTTER.get(),
-                    (be, side) -> be.getItemHandler(side)
+                    (be, side) -> new com.ae2colonies.util.DeferredItemHandlerResource(be.getItemHandler(side))
             );
 
             event.registerBlockEntity(

@@ -7,18 +7,10 @@
     "IFI"
   ],
   "key": {
-    "I": {
-      "item": "minecraft:iron_ingot"
-    },
-    "F": {
-      "item": "ae2:fluix_crystal"
-    },
-    "A": {
-      "item": "ae2:formation_core"
-    },
-    "C": {
-      "item": "domum_ornamentum:architectscutter"
-    }
+    "I": "minecraft:iron_ingot",
+    "F": "ae2:fluix_crystal",
+    "A": "ae2:formation_core",
+    "C": "domum_ornamentum:architectscutter"
   },
   "result": {
     "count": 1,

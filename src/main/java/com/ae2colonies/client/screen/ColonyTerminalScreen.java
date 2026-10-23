@@ -3,12 +3,12 @@ package com.ae2colonies.client.screen;
 import com.ae2colonies.ae2.ColonyCraftingTracker;
 import com.ae2colonies.blockentity.ColonyTerminalBlockEntity;
 import com.ae2colonies.menu.ColonyTerminalMenu;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
 import org.jetbrains.annotations.NotNull;
 
@@ -16,8 +16,8 @@ import java.util.List;
 
 public class ColonyTerminalScreen extends AbstractContainerScreen<ColonyTerminalMenu> {
 
-    private static final ResourceLocation TEXTURE =
-            ResourceLocation.fromNamespaceAndPath("ae2colonies", "textures/gui/colony_terminal.png");
+    private static final Identifier TEXTURE =
+            Identifier.fromNamespaceAndPath("ae2colonies", "textures/gui/colony_terminal.png");
 
     private Button btnDeposit;
     private Button btnWithdraw;
@@ -26,9 +26,8 @@ public class ColonyTerminalScreen extends AbstractContainerScreen<ColonyTerminal
     private Button btnPriorityDown;
 
     public ColonyTerminalScreen(ColonyTerminalMenu menu, Inventory playerInventory, Component title) {
-        super(menu, playerInventory, title);
-        this.imageWidth = 176;
-        this.imageHeight = 222;
+        // PORT(26.1): image size is final, passed to the constructor
+        super(menu, playerInventory, title, 176, 222);
     }
 
     @Override
@@ -109,56 +108,54 @@ public class ColonyTerminalScreen extends AbstractContainerScreen<ColonyTerminal
         if (btnAutocraft != null) btnAutocraft.setMessage(getAutocraftText());
     }
 
+    // PORT(26.1): container background moved to extractBackground
     @Override
-    protected void renderBg(@NotNull GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY) {
+    public void extractBackground(@NotNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
+        super.extractBackground(guiGraphics, mouseX, mouseY, partialTick);
         guiGraphics.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xFF2A2A30);
         guiGraphics.fill(leftPos + 4, topPos + 4, leftPos + imageWidth - 4, topPos + imageHeight - 4, 0xFF1E1E24);
         guiGraphics.fill(leftPos + 6, topPos + 138, leftPos + imageWidth - 6, topPos + imageHeight - 6, 0xFF141418);
     }
 
     @Override
-    protected void renderLabels(@NotNull GuiGraphics guiGraphics, int mouseX, int mouseY) {
-        guiGraphics.drawString(this.font, this.title, 8, 8, 0xEEEEEE, false);
+    protected void extractLabels(@NotNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY) {
+        guiGraphics.text(this.font, this.title, 8, 8, 0xFFEEEEEE, false);
 
         boolean online = menu.isTerminalOnline();
         Component statusText = online
                 ? Component.translatable("gui.ae2colonies.status_online").withColor(0x55FF55)
                 : Component.translatable("gui.ae2colonies.status_offline").withColor(0xFF5555);
-        guiGraphics.drawString(this.font, statusText, 8, 20, 0xFFFFFF, false);
+        guiGraphics.text(this.font, statusText, 8, 20, 0xFFFFFFFF, false);
 
         if (menu.hasLinkedWarehouse() && menu.getLinkedWarehousePos() != null) {
             BlockPos wh = menu.getLinkedWarehousePos();
-            guiGraphics.drawString(this.font,
+            guiGraphics.text(this.font,
                     Component.literal("Warehouse: [" + wh.getX() + ", " + wh.getY() + ", " + wh.getZ() + "]"),
-                    8, 32, 0xAAAAAA, false);
+                    8, 32, 0xFFAAAAAA, false);
         } else {
-            guiGraphics.drawString(this.font,
+            guiGraphics.text(this.font,
                     Component.translatable("gui.ae2colonies.no_warehouse").withColor(0xFFAA00),
-                    8, 32, 0xFFFFFF, false);
+                    8, 32, 0xFFFFFFFF, false);
         }
 
         // Active craft jobs count
         int activeJobsCount = menu.getActiveCraftsCount();
         String craftInfo = "Active Crafts: " + activeJobsCount;
-        guiGraphics.drawString(this.font, craftInfo, 8, 118, 0x88CCFF, false);
+        guiGraphics.text(this.font, craftInfo, 8, 118, 0xFF88CCFF, false);
 
         // Priority display (between the [-] and [+] buttons)
         String priorityText = "Priority: " + menu.getPriority();
-        guiGraphics.drawString(this.font, priorityText, 8, 118 - 2, 0xCC88FF, false);
+        guiGraphics.text(this.font, priorityText, 8, 118 - 2, 0xFFCC88FF, false);
 
         // Redstone warning
         if (menu.isRedstoneDisabled()) {
-            guiGraphics.drawString(this.font, 
+            guiGraphics.text(this.font, 
                 Component.translatable("gui.ae2colonies.redstone_disabled").withColor(0xFF5555),
-                100, 118 - 2, 0xFFFFFF, false);
+                100, 118 - 2, 0xFFFFFFFF, false);
         }
 
-        guiGraphics.drawString(this.font, this.playerInventoryTitle, 8, 128, 0xAAAAAA, false);
+        guiGraphics.text(this.font, this.playerInventoryTitle, 8, 128, 0xFFAAAAAA, false);
     }
 
-    @Override
-    public void render(@NotNull GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
-        super.render(guiGraphics, mouseX, mouseY, partialTick);
-        renderTooltip(guiGraphics, mouseX, mouseY);
-    }
+    // PORT(26.1): the old render override only added the tooltip; extractRenderState draws tooltips itself.
 }

@@ -1,5 +1,6 @@
 package com.ae2colonies.subrequest;
 
+import net.minecraft.core.UUIDUtil;
 import com.ae2colonies.AE2Colonies;
 import com.ae2colonies.ae2.AE2IntegrationHelper;
 import com.ae2colonies.blockentity.ColonyTerminalBlockEntity;
@@ -695,7 +696,7 @@ public class DelegatedCraftingCoordinator {
                 continue;
             }
             CompoundTag jobTag = new CompoundTag();
-            jobTag.putUUID("JobId", job.getJobId());
+            jobTag.store("JobId", UUIDUtil.CODEC, job.getJobId());
             jobTag.putString("Requester", job.getRequesterName());
             jobTag.putInt("TargetAmount", job.getTargetAmount());
             jobTag.putString("State", job.getState().name());
@@ -722,30 +723,30 @@ public class DelegatedCraftingCoordinator {
     }
 
     public void load(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider provider) {
-        if (!tag.contains("DelegatedJobs", Tag.TAG_LIST)) {
+        if (!tag.contains("DelegatedJobs")) {
             return;
         }
         activeJobs.clear();
-        ListTag list = tag.getList("DelegatedJobs", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("DelegatedJobs");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag jobTag = list.getCompound(i);
+            CompoundTag jobTag = list.getCompoundOrEmpty(i);
             try {
-                UUID jobId = jobTag.getUUID("JobId");
-                String requester = jobTag.getString("Requester");
-                int amount = jobTag.getInt("TargetAmount");
-                String stateName = jobTag.getString("State");
-                boolean directIngredient = jobTag.getBoolean("DirectIngredient");
+                UUID jobId = jobTag.read("JobId", UUIDUtil.CODEC).orElseThrow();
+                String requester = jobTag.getStringOr("Requester", "");
+                int amount = jobTag.getIntOr("TargetAmount", 0);
+                String stateName = jobTag.getStringOr("State", "");
+                boolean directIngredient = jobTag.getBooleanOr("DirectIngredient", false);
 
                 ItemStack targetStack = ItemStack.OPTIONAL_CODEC.parse(
                         provider.createSerializationContext(NbtOps.INSTANCE), jobTag.get("TargetStack")
                 ).result().orElse(ItemStack.EMPTY);
 
                 List<ItemStack> requiredIngredients = new ArrayList<>();
-                if (jobTag.contains("RequiredIngredients", Tag.TAG_LIST)) {
-                    ListTag ingredientsTag = jobTag.getList("RequiredIngredients", Tag.TAG_COMPOUND);
+                if (jobTag.contains("RequiredIngredients")) {
+                    ListTag ingredientsTag = jobTag.getListOrEmpty("RequiredIngredients");
                     for (int j = 0; j < ingredientsTag.size(); j++) {
                         ItemStack ing = ItemStack.OPTIONAL_CODEC.parse(
-                                provider.createSerializationContext(NbtOps.INSTANCE), ingredientsTag.getCompound(j)
+                                provider.createSerializationContext(NbtOps.INSTANCE), ingredientsTag.getCompoundOrEmpty(j)
                         ).result().orElse(ItemStack.EMPTY);
                         if (!ing.isEmpty()) {
                             requiredIngredients.add(ing);

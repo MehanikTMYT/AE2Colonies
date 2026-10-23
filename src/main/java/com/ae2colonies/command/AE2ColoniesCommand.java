@@ -19,7 +19,7 @@ public class AE2ColoniesCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(
             Commands.literal("ae2colonies")
-                .requires(cs -> cs.hasPermission(2))
+                .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
                 .then(Commands.literal("status")
                     .executes(AE2ColoniesCommand::showStatus)
                 )

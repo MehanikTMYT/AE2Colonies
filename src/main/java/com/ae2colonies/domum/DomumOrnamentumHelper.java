@@ -6,7 +6,7 @@ import com.ldtteam.domumornamentum.client.model.data.MaterialTextureData;
 import com.ldtteam.domumornamentum.recipe.ModRecipeTypes;
 import com.ldtteam.domumornamentum.recipe.architectscutter.ArchitectsCutterRecipe;
 import net.minecraft.core.component.DataComponentPatch;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -81,7 +81,7 @@ public class DomumOrnamentumHelper {
 
         BlockItem blockItem = (BlockItem) stack.getItem();
         MaterialTextureData data = MaterialTextureData.readFromItemStack(stack);
-        Map<ResourceLocation, Block> textured = data.getTexturedComponents();
+        Map<Identifier, Block> textured = data.components();
 
         List<ItemStack> ingredients = new ArrayList<>();
         Collection<IMateriallyTexturedBlockComponent> components = mtb.getComponents();
@@ -116,9 +116,10 @@ public class DomumOrnamentumHelper {
 
         int minYield = Math.max(1, components.size());
         int yield = minYield;
-        if (level != null) {
+        // PORT(26.1): recipes are server-only (ServerLevel#recipeAccess)
+        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
             Collection<RecipeHolder<ArchitectsCutterRecipe>> recipes =
-                    level.getRecipeManager().getAllRecipesFor(ModRecipeTypes.ARCHITECTS_CUTTER.get());
+                    serverLevel.recipeAccess().recipeMap().byType(ModRecipeTypes.ARCHITECTS_CUTTER.get());
             for (RecipeHolder<ArchitectsCutterRecipe> holder : recipes) {
                 if (holder.value().getBlock() == blockItem.getBlock()) {
                     yield = Math.max(minYield, holder.value().getCount());
@@ -167,7 +168,7 @@ public class DomumOrnamentumHelper {
         }
 
         MaterialTextureData templateData = MaterialTextureData.readFromItemStack(template);
-        Map<ResourceLocation, Block> textured = templateData.getTexturedComponents();
+        Map<Identifier, Block> textured = templateData.components();
 
         // Pass 2: Fallback to any slot with remaining items (preferring template material match)
         for (int i = 0; i < compCount; i++) {
@@ -255,9 +256,10 @@ public class DomumOrnamentumHelper {
         int yield = minYield;
         DataComponentPatch patch = DataComponentPatch.EMPTY;
 
-        if (level != null) {
+        // PORT(26.1): recipes are server-only (ServerLevel#recipeAccess)
+        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
             Collection<RecipeHolder<ArchitectsCutterRecipe>> recipes =
-                    level.getRecipeManager().getAllRecipesFor(ModRecipeTypes.ARCHITECTS_CUTTER.get());
+                    serverLevel.recipeAccess().recipeMap().byType(ModRecipeTypes.ARCHITECTS_CUTTER.get());
             for (RecipeHolder<ArchitectsCutterRecipe> holder : recipes) {
                 if (holder.value().getBlock() == blockItem.getBlock()) {
                     yield = Math.max(minYield, holder.value().getCount());

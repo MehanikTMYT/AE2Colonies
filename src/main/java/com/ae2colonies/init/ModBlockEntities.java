@@ -16,10 +16,10 @@ public class ModBlockEntities {
             BLOCK_ENTITIES.register(
                     "colony_terminal",
                     () -> {
-                        BlockEntityType<ColonyTerminalBlockEntity> type = BlockEntityType.Builder.of(
+                        BlockEntityType<ColonyTerminalBlockEntity> type = new BlockEntityType<>(
                                 ColonyTerminalBlockEntity::new,
                                 ModBlocks.COLONY_TERMINAL.get()
-                        ).build(null);
+                        );
                         ModBlocks.COLONY_TERMINAL.get().setBlockEntity(
                                 ColonyTerminalBlockEntity.class,
                                 type,
@@ -34,10 +34,10 @@ public class ModBlockEntities {
             BLOCK_ENTITIES.register(
                     "me_architects_cutter",
                     () -> {
-                        BlockEntityType<com.ae2colonies.blockentity.MEArchitectsCutterBlockEntity> type = BlockEntityType.Builder.of(
+                        BlockEntityType<com.ae2colonies.blockentity.MEArchitectsCutterBlockEntity> type = new BlockEntityType<>(
                                 com.ae2colonies.blockentity.MEArchitectsCutterBlockEntity::new,
                                 ModBlocks.ME_ARCHITECTS_CUTTER.get()
-                        ).build(null);
+                        );
                         ModBlocks.ME_ARCHITECTS_CUTTER.get().setBlockEntity(
                                 com.ae2colonies.blockentity.MEArchitectsCutterBlockEntity.class,
                                 type,
